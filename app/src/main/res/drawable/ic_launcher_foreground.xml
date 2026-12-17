@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="54" android:translateY="54">
+        <!-- Ring -->
+        <path
+            android:strokeColor="#00E5FF"
+            android:strokeWidth="4"
+            android:fillColor="#00000000"
+            android:pathData="M0,0m-20,0a20,20 0,1 1,40 0a20,20 0,1 1,-40 0" />
+        <!-- Centre dot -->
+        <path
+            android:fillColor="#FF3B57"
+            android:pathData="M0,0m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+        <!-- Ticks -->
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="4"
+            android:pathData="M0,-34 L0,-26 M0,26 L0,34 M-34,0 L-26,0 M26,0 L34,0" />
+    </group>
+</vector>

@@ -1,0 +1,9 @@
+# Copy to `local.properties` and adjust. This file is git-ignored.
+#
+# Point this at your Android SDK. Android Studio usually writes it for you.
+sdk.dir=/home/alz/Development-Tools/android-sdk
+
+# Optional: default WebSocket endpoint used when the lobby field is left blank.
+# - Android emulator -> host machine:  ws://10.0.2.2:9001/ws
+# - Physical device on the same LAN:   ws://<your-pc-lan-ip>:9001/ws
+arbattle.serverUrl=ws://10.0.2.2:9001/ws

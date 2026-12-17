@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="44dp"
+    android:viewportWidth="44"
+    android:viewportHeight="44">
+
+    <!-- Outer ring -->
+    <path
+        android:strokeColor="#CC00E5FF"
+        android:strokeWidth="1.6"
+        android:fillColor="#00000000"
+        android:pathData="M22,22m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
+
+    <!-- Centre dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M22,22m-2.2,0a2.2,2.2 0,1 1,4.4 0a2.2,2.2 0,1 1,-4.4 0" />
+
+    <!-- Ticks -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:pathData="M22,2 L22,9 M22,35 L22,42 M2,22 L9,22 M35,22 L42,22" />
+</vector>

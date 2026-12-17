@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AR Battle</string>
+
+    <!-- Lobby -->
+    <string name="lobby_title">AR BATTLE</string>
+    <string name="lobby_subtitle">1v1 Augmented Reality Laser Arena</string>
+    <string name="server_url_label">Match server (WebSocket)</string>
+    <string name="create_room">Create room</string>
+    <string name="join_room">Join room</string>
+    <string name="room_code_hint">ROOM CODE</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="ready">Ready</string>
+    <string name="waiting_for_opponent">Waiting for opponent…</string>
+    <string name="opponent_connected">Opponent connected</string>
+    <string name="sync_arena">Sync arena</string>
+    <string name="sync_hint">Both players: point at the same physical spot (a wall corner works), then tap Sync arena.</string>
+    <string name="start_match">Start match</string>
+
+    <!-- HUD -->
+    <string name="fire">FIRE</string>
+    <string name="hp_format">%1$d HP</string>
+    <string name="score_format">SCORE %1$d</string>
+    <string name="timer_format">%1$d:%02d</string>
+
+    <!-- Status -->
+    <string name="status_camera_denied">Camera permission denied — cannot start gameplay.</string>
+    <string name="status_arcore_missing">ARCore not available: running in camera-only mode (no world tracking).</string>
+    <string name="status_tracking_lost">Tracking lost — move your phone slowly.</string>
+    <string name="status_offline_practice">Offline practice (no server). Hits are simulated locally and are NOT authoritative.</string>
+</resources>

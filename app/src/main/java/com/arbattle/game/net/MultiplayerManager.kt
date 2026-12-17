@@ -1,0 +1,290 @@
+package com.arbattle.game.net
+
+import com.arbattle.game.core.AppConfig
+import com.arbattle.game.core.Logx
+import com.arbattle.game.game.MatchManager
+import com.arbattle.game.math.ArenaTransform
+import com.arbattle.game.math.Vector3
+import com.arbattle.game.render.SceneModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Supplies the device's current ARCore camera pose in **local** space.
+ *
+ * Implemented by [com.arbattle.game.game.GameManager] so the network layer never touches
+ * ARCore objects directly (they are only valid on the render thread).
+ */
+interface PoseSource {
+    /** Local camera position and yaw, or null when tracking is unavailable. */
+    fun localPose(): Pair<Vector3, Float>?
+}
+
+/**
+ * Bridges the WebSocket transport and the match state machine.
+ *
+ * Responsibilities:
+ *  - open/close the connection and (re)join a room;
+ *  - translate [Protocol] messages into [MatchManager] calls;
+ *  - broadcast the local pose at [AppConfig.POSE_BROADCAST_HZ];
+ *  - expose connection/room state as flows for the UI.
+ *
+ * It deliberately knows nothing about rendering or ARCore: positions are exchanged in
+ * **arena space**, converted here from the local pose supplied by [PoseSource].
+ */
+class MultiplayerManager(
+    private val scope: CoroutineScope,
+    private val matchManager: MatchManager,
+    private val sceneModel: SceneModel
+) {
+
+    companion object {
+        private const val SCOPE = "MP"
+    }
+
+    private val client = WebSocketClient(scope)
+
+    val connectionStatus: StateFlow<WebSocketClient.Status> = client.connectionStatus
+
+    private val _roomCode = MutableStateFlow<String?>(null)
+    val roomCode: StateFlow<String?> = _roomCode.asStateFlow()
+
+    private val _playerId = MutableStateFlow<String?>(null)
+    val playerId: StateFlow<String?> = _playerId.asStateFlow()
+
+    private val _isHost = MutableStateFlow(false)
+    val isHost: StateFlow<Boolean> = _isHost.asStateFlow()
+
+    private val _arenaTransform = MutableStateFlow(ArenaTransform.IDENTITY)
+    val arenaTransform: StateFlow<ArenaTransform> = _arenaTransform.asStateFlow()
+
+    /** Human-readable lobby/status lines for the UI. */
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    var localPlayerName: String = "Player"
+
+    /**
+     * Supplies the local camera pose. Assigned by the activity after construction because
+     * [com.arbattle.game.game.GameManager] (the usual implementation) itself depends on
+     * this manager. Null until assigned; the pose loop simply skips broadcasting.
+     */
+    var poseSource: PoseSource? = null
+
+    private var poseJob: Job? = null
+    private var inboundJob: Job? = null
+    private var joinJob: Job? = null
+
+    /** Deferred create/join frame, sent once the socket reaches CONNECTED. */
+    private var pendingJoin: (() -> org.json.JSONObject)? = null
+
+    val isConnected: Boolean get() = client.isConnected
+
+    // ------------------------------------------------------------------ lifecycle
+
+    /**
+     * Connects to the match server and optionally creates or joins a room.
+     *
+     * @param roomCode room to join, or null/blank to create a new one.
+     */
+    fun connect(url: String, roomCode: String?, name: String) {
+        localPlayerName = name.ifBlank { "Player" }
+        val create = roomCode.isNullOrBlank()
+        _isHost.value = create
+
+        // Built lazily so it can read _playerId once the server assigns it.
+        pendingJoin = {
+            if (create) Protocol.createRoom(localPlayerName)
+            else Protocol.joinRoom(roomCode!!, localPlayerName, _playerId.value)
+        }
+
+        startInbound()
+        client.connect(url)
+
+        // Send the join/create frame exactly once, as soon as the socket opens.
+        joinJob?.cancel()
+        joinJob = scope.launch {
+            val connected = runCatching {
+                client.connectionStatus.first { it == WebSocketClient.Status.CONNECTED }
+            }.getOrNull()
+            if (connected == null) return@launch
+            pendingJoin?.let { build ->
+                pendingJoin = null
+                client.send(build())
+            }
+        }
+    }
+
+    fun disconnect() {
+        stopPoseBroadcast()
+        inboundJob?.cancel()
+        inboundJob = null
+        joinJob?.cancel()
+        joinJob = null
+        pendingJoin = null
+        client.disconnect()
+        _roomCode.value = null
+        _playerId.value = null
+        _arenaTransform.value = ArenaTransform.IDENTITY
+        sceneModel.arenaTransform = ArenaTransform.IDENTITY
+        sceneModel.enemyVisible = false
+        matchManager.resetToLobby()
+    }
+
+    fun shutdown() {
+        disconnect()
+        client.shutdown()
+    }
+
+    private fun startInbound() {
+        inboundJob?.cancel()
+        inboundJob = scope.launch {
+            client.incoming.collect { raw ->
+                val message = Protocol.parse(raw)
+                if (message == null) {
+                    Logx.w(SCOPE, "unparseable message: ${raw.take(120)}")
+                    return@collect
+                }
+                handle(message)
+            }
+        }
+    }
+
+    private fun handle(message: Protocol.ServerMessage) {
+        when (message) {
+            is Protocol.ServerMessage.RoomCreated -> {
+                _roomCode.value = message.room
+                _playerId.value = message.playerId
+                matchManager.setLocalPlayer(message.playerId, localPlayerName)
+                matchManager.applyConfig(message.config)
+                matchManager.applyRoomCreated(message.room, message.playerId)
+                startPoseBroadcast()
+            }
+
+            is Protocol.ServerMessage.Joined -> {
+                _roomCode.value = message.room
+                _playerId.value = message.playerId
+                _isHost.value = message.role == "host"
+                matchManager.setLocalPlayer(message.playerId, localPlayerName)
+                matchManager.applyJoined(message)
+                startPoseBroadcast()
+            }
+
+            is Protocol.ServerMessage.PlayerJoined ->
+                matchManager.applyPlayerJoined(message.playerId, message.name)
+
+            is Protocol.ServerMessage.PlayerLeft ->
+                matchManager.applyPlayerLeft(message.playerId)
+
+            is Protocol.ServerMessage.ReadyState ->
+                matchManager.applyReadyState(
+                    message.playerId,
+                    message.ready,
+                    isLocal = message.playerId == _playerId.value
+                )
+
+            is Protocol.ServerMessage.ArenaSync -> {
+                val transform = matchManager.applyArenaSync(message, isHost = _isHost.value)
+                _arenaTransform.value = transform
+                sceneModel.arenaTransform = transform
+                _messages.tryEmit("Arena synced.")
+            }
+
+            is Protocol.ServerMessage.MatchStart -> matchManager.applyMatchStart(message)
+
+            is Protocol.ServerMessage.State -> matchManager.applyState(message)
+
+            is Protocol.ServerMessage.HitConfirmed ->
+                matchManager.applyHitConfirmed(message, _playerId.value ?: "P1")
+
+            is Protocol.ServerMessage.HitRejected -> matchManager.applyHitRejected(message)
+
+            is Protocol.ServerMessage.MatchEnd ->
+                matchManager.applyMatchEnd(message, _playerId.value ?: "P1")
+
+            is Protocol.ServerMessage.RematchState -> matchManager.applyRematchState(message)
+
+            is Protocol.ServerMessage.Error -> matchManager.applyError(message)
+
+            Protocol.ServerMessage.Pong -> Unit // keep-alive only
+
+            is Protocol.ServerMessage.Unknown ->
+                Logx.d(SCOPE, "ignoring unknown message type ${message.type}")
+        }
+    }
+
+    // ------------------------------------------------------------------ outbound
+
+    fun setReady(ready: Boolean) {
+        client.send(Protocol.ready(ready))
+    }
+
+    /**
+     * Sends this device's camera pose for arena synchronisation.
+     *
+     * Both players must point at the same physical spot before this is meaningful; the
+     * server pairs the two poses and broadcasts them back to everyone.
+     */
+    fun sendArenaSyncPose(yaw: Float, position: Vector3) {
+        val role = if (_isHost.value) "host" else "guest"
+        client.send(Protocol.syncArena(role, yaw, position))
+        _messages.tryEmit("Arena pose sent — waiting for the other player…")
+    }
+
+    fun startMatch() {
+        client.send(Protocol.startMatch())
+    }
+
+    /**
+     * Sends a shot intent in **arena space**.
+     *
+     * The server re-validates this against the enemy's server-side position; the client
+     * never reports its own hits.
+     */
+    fun sendFire(arenaOrigin: Vector3, arenaDirection: Vector3) {
+        client.send(Protocol.fire(arenaOrigin, arenaDirection, System.currentTimeMillis()))
+    }
+
+    fun sendPickup(pickupId: String) {
+        client.send(Protocol.pickup(pickupId))
+    }
+
+    fun sendRematch() {
+        client.send(Protocol.rematch())
+    }
+
+    // ------------------------------------------------------------------ pose loop
+
+    private fun startPoseBroadcast() {
+        if (poseJob?.isActive == true) return
+        val intervalMs = 1000L / AppConfig.POSE_BROADCAST_HZ
+        poseJob = scope.launch {
+            while (isActive) {
+                val pose = poseSource?.localPose()
+                if (pose != null) {
+                    val (localPos, yaw) = pose
+                    val transform = _arenaTransform.value
+                    // Broadcast in arena space so the server and the other client agree.
+                    client.send(Protocol.pose(transform.toArena(localPos), yaw, System.currentTimeMillis()))
+                }
+                delay(intervalMs)
+            }
+        }
+        Logx.i(SCOPE, "pose broadcast started at ${AppConfig.POSE_BROADCAST_HZ}Hz")
+    }
+
+    private fun stopPoseBroadcast() {
+        poseJob?.cancel()
+        poseJob = null
+    }
+}

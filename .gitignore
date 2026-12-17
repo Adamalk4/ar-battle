@@ -1,0 +1,41 @@
+# ---- Android / Gradle ----
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ---- Signing / credentials (NEVER commit) ----
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# ---- Secrets / env ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*secret*
+credentials.json
+
+# ---- Rust backend ----
+backend/target/
+**/*.rs.bk
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---- Large raw media (keep the repo lean) ----
+*.mp4
+*.mkv
+*.iso
