@@ -1,5 +1,12 @@
 # Deploy server AR Battle ke Render (gratis)
 
+> **Status: TIDAK DIPAKAI.** Pas dicoba 2026-12-19, Render minta kartu buat
+> verifikasi sebelum Blueprint bisa dibuat, dan trial Railway Adam ternyata
+> sudah habis. Server produksi sekarang di Cloudflare Workers:
+> https://ar-battle-server.adamalk4.workers.dev (lihat `cloudflare/README.md`).
+> Dokumen ini disimpan sebagai catatan/cadangan kalau suatu hari mau pindah;
+> server Rust LAN di laptop tetap jadi fallback lokal.
+
 Tujuannya: server game punya URL HTTPS/WSS permanen, jadi teman-teman bisa main
 dari mana saja tanpa laptop Adam harus nyala. Web client (iPad/browser) dan
 WebSocket dilayani proses yang sama, persis seperti di laptop.

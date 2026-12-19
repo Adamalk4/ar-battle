@@ -10,7 +10,8 @@ Everything you can tune, where it lives, and how.
 
 ```properties
 sdk.dir=/path/to/Android/sdk
-arbattle.serverUrl=ws://10.0.2.2:9001/ws
+# Optional override; without it the production Cloudflare default is used.
+# arbattle.serverUrl=ws://10.0.2.2:9001/ws
 ```
 
 - `sdk.dir` — written by Android Studio automatically.
@@ -19,6 +20,7 @@ arbattle.serverUrl=ws://10.0.2.2:9001/ws
 
 | Target | URL |
 |--------|-----|
+| **Production (default)** | `wss://ar-battle-server.adamalk4.workers.dev/ws` |
 | Android emulator → host PC | `ws://10.0.2.2:9001/ws` |
 | Physical device, same Wi-Fi | `ws://<pc-lan-ip>:9001/ws` |
 | Local backend on the phone itself | `ws://127.0.0.1:9001/ws` |

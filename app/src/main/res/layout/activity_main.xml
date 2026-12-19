@@ -218,7 +218,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:autofillHints=""
-                android:hint="ws://192.168.100.14:9001/ws"
+                android:hint="wss://ar-battle-server.adamalk4.workers.dev/ws"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
                 android:textColor="@color/text_primary"

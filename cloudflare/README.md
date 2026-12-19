@@ -1,5 +1,12 @@
 # AR Battle di Cloudflare Workers
 
+> **Status: LIVE (produksi).** https://ar-battle-server.adamalk4.workers.dev
+> — `/health` ok, e2e publik dua klien 19/19 lulus (2026-12-19).
+> Android default-nya `wss://ar-battle-server.adamalk4.workers.dev/ws`,
+> iPad/browser buka URL https-nya. Render minta kartu dan trial Railway
+> Adam sudah habis, jadi Cloudflare ini yang dipakai; server Rust LAN di
+> `../backend` cuma cadangan lokal.
+
 Server game AR Battle versi Cloudflare: Worker + Durable Objects, jalan di
 Workers Free plan, tanpa kartu, tanpa VPS, laptop nggak perlu nyala.
 Protokolnya sama persis dengan server Rust di `../backend`, jadi app Android
@@ -60,25 +67,23 @@ npx wrangler login   # buka URL yang muncul, approve di HP/browser
 npm run deploy
 ```
 
-Habis deploy, URL-nya kira-kira
-`https://ar-battle-server.<subdomain>.workers.dev`. Cek:
+URL live-nya https://ar-battle-server.adamalk4.workers.dev. Cek:
 
 ```bash
-curl https://ar-battle-server.<subdomain>.workers.dev/health   # -> ok
-BASE_URL=https://ar-battle-server.<subdomain>.workers.dev npm test
+curl https://ar-battle-server.adamalk4.workers.dev/health   # -> ok
+BASE_URL=https://ar-battle-server.adamalk4.workers.dev npm test
 ```
 
 Update berikutnya tinggal `npm run deploy` lagi dari folder ini.
 
 ## Cara main
 
-- **iPad / browser teman**: buka URL workers.dev di Safari/Chrome, putar
-  landscape, izinkan kamera + gerak, Share -> Add to Home Screen biar kayak
-  app. Field server biarin, udah otomatis same-origin.
-- **Android**: isi field server dengan
-  `wss://ar-battle-server.<subdomain>.workers.dev/ws`, terus Create/Join
-  room seperti biasa. Bisa satu room lawan pemain web dari mana aja, nggak
-  harus satu Wi-Fi.
+- **iPad / browser teman**: buka https://ar-battle-server.adamalk4.workers.dev
+  di Safari/Chrome, putar landscape, izinkan kamera + gerak, Share -> Add to
+  Home Screen biar kayak app. Field server biarin, udah otomatis same-origin.
+- **Android**: field server udah default
+  `wss://ar-battle-server.adamalk4.workers.dev/ws`, tinggal Create/Join room.
+  Bisa satu room lawan pemain web dari mana aja, nggak harus satu Wi-Fi.
 - Alur main sama: Create Room -> kasih kode 4 huruf -> lawan Join ->
   arahin kamera ke titik fisik yang sama -> Sync Arena -> Ready berdua ->
   Start Match -> bidik + FIRE.

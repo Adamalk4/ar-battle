@@ -32,6 +32,11 @@ class UIController(
         fun onJoinRoomPressed()
     }
 
+    companion object {
+        /** Pre-Cloudflare default; migrated to the current default on launch. */
+        private const val OLD_LAN_SERVER_URL = "ws://192.168.100.14:9001/ws"
+    }
+
     /** Local ready toggle; the server is the source of truth and will echo it back. */
     private var localReady = false
 
@@ -163,7 +168,11 @@ class UIController(
     }
 
     fun setServerUrlDefault(url: String) {
-        if (binding.serverUrlInput.text.isNullOrBlank()) {
+        val current = binding.serverUrlInput.text?.toString()?.trim()
+        // Migrate the old baked-in LAN default (may survive via EditText saved
+        // state from builds before the Cloudflare server existed). Any other
+        // user-typed URL is left untouched.
+        if (current.isNullOrBlank() || current == OLD_LAN_SERVER_URL) {
             binding.serverUrlInput.setText(url)
         }
     }

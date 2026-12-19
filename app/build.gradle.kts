@@ -6,7 +6,8 @@ plugins {
 }
 
 /**
- * Optional local overrides, e.g. a LAN address for the Rust backend:
+ * Optional local overrides, e.g. a LAN address for the local Rust backend
+ * (production default is the Cloudflare Worker, see cloudflare/README.md):
  *
  *   # local.properties
  *   arbattle.serverUrl=ws://192.168.1.20:9001/ws
@@ -34,12 +35,13 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Default endpoint. On an emulator 10.0.2.2 maps to the host machine's localhost.
-        // For physical device on same LAN, use PC's LAN IP (e.g., 192.168.100.14).
+        // Default endpoint: production Cloudflare Worker (always on, no laptop needed).
+        // Override via local.properties for local dev, e.g. ws://<pc-lan-ip>:9001/ws
+        // for the Rust backend on the same Wi-Fi, or ws://10.0.2.2:9001/ws on an emulator.
         buildConfigField(
             "String",
             "DEFAULT_SERVER_URL",
-            "\"${localProp("arbattle.serverUrl", "ws://192.168.100.14:9001/ws")}\""
+            "\"${localProp("arbattle.serverUrl", "wss://ar-battle-server.adamalk4.workers.dev/ws")}\""
         )
         // Pose broadcast rate (Hz) and AR session tuning knobs live in code (AppConfig);
         // this flag keeps the build reproducible for devices without ARCore.

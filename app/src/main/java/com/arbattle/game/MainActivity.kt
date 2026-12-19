@@ -366,6 +366,13 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         ui.showLobby()
     }
 
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        // EditText saved state restores after onCreate and could resurrect the
+        // old LAN server URL; re-run the default/migration now that it landed.
+        if (::ui.isInitialized) ui.setServerUrlDefault(AppConfig.defaultServerUrl)
+    }
+
     // ------------------------------------------------------------------ camera lifecycle
 
     override fun onResume() {
