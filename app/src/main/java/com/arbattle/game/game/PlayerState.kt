@@ -50,7 +50,22 @@ data class PlayerState(
     var weapon: String = "pistol",
 
     /** Room host (may press Start). */
-    var isHost: Boolean = false
+    var isHost: Boolean = false,
+
+    /** VS team "A"/"B"; null in FFA. */
+    var team: String? = null,
+
+    /** VS money (starts $800; kill/win/loss bonuses are server-side). */
+    var money: Int = 0,
+
+    /** VS armor points (max 50, absorbs damage before HP). */
+    var armor: Int = 0,
+
+    /** VS carried medkits (max 3, +50 HP each via HEAL). */
+    var medkits: Int = 0,
+
+    /** VS buy phase: this player pressed SIAP. */
+    var buyDone: Boolean = false
 ) {
     val weaponSpec: WeaponSpec get() = WeaponSpec.fromId(weapon)
     val healthRatio: Float
@@ -74,6 +89,9 @@ data class PlayerState(
         isReady = false
         ammo = weaponSpec.magSize
         isReloading = false
+        // VS economy (money/armor/medkits/team) survives rounds; the server
+        // state broadcast is authoritative for it. Only buy readiness resets.
+        buyDone = false
     }
 
     companion object {

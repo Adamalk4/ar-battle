@@ -18,6 +18,34 @@ import org.json.JSONObject
  */
 object Protocol {
 
+    // ---------------------------------------------------------------- modes / VS economy
+
+    const val MODE_FFA = "ffa"
+    const val MODE_VS = "vs"
+    const val TEAM_A = "A"
+    const val TEAM_B = "B"
+
+    /** VS buy-menu prices; mirror the server exactly (server still validates). */
+    const val PRICE_SMG = 1_200
+    const val PRICE_SNIPER = 2_000
+    const val PRICE_MEDKIT = 300
+    const val PRICE_ARMOR = 600
+    const val PRICE_AMMO = 200
+    const val VS_START_MONEY = 800
+    const val VS_MAX_ARMOR = 50
+    const val VS_MAX_MEDKITS = 3
+    const val VS_ROUNDS_TO_WIN = 4
+    const val VS_MEDKIT_HEAL = 50
+
+    fun priceOf(item: String): Int = when (item) {
+        "smg" -> PRICE_SMG
+        "sniper" -> PRICE_SNIPER
+        "medkit" -> PRICE_MEDKIT
+        "armor" -> PRICE_ARMOR
+        "ammo" -> PRICE_AMMO
+        else -> 0
+    }
+
     // ---------------------------------------------------------------- messages in
 
     const val TYPE_CREATE_ROOM = "create_room"
@@ -33,6 +61,11 @@ object Protocol {
     const val TYPE_REMATCH = "rematch_request"
     const val TYPE_LEAVE = "leave"
     const val TYPE_PING = "ping"
+    // VS mode intents.
+    const val TYPE_SWITCH_TEAM = "switch_team"
+    const val TYPE_BUY = "buy"
+    const val TYPE_BUY_DONE = "buy_done"
+    const val TYPE_USE_MEDKIT = "use_medkit"
 
     // ---------------------------------------------------------------- messages out
 
@@ -51,11 +84,32 @@ object Protocol {
     const val TYPE_ERROR = "error"
     const val TYPE_PONG = "pong"
     const val TYPE_PICKUP_RESULT = "pickup_result"
+    // VS mode broadcasts.
+    const val TYPE_BUY_PHASE = "buy_phase"
+    const val TYPE_BUY_RESULT = "buy_result"
+    const val TYPE_MEDKIT_RESULT = "medkit_result"
+    const val TYPE_ROUND_END = "round_end"
 
     // ---------------------------------------------------------------- builders
 
-    fun createRoom(name: String): JSONObject =
+    fun createRoom(name: String, mode: String = MODE_FFA): JSONObject =
         JSONObject().put("type", TYPE_CREATE_ROOM).put("name", name)
+            .put("mode", if (mode == MODE_VS) MODE_VS else MODE_FFA)
+
+    /** VS lobby: move to team "A" / "B" (server may reject a full team). */
+    fun switchTeam(team: String): JSONObject =
+        JSONObject().put("type", TYPE_SWITCH_TEAM)
+            .put("team", if (team.uppercase() == TEAM_B) TEAM_B else TEAM_A)
+
+    /** VS buy phase: item is "smg" / "sniper" / "medkit" / "armor" / "ammo". */
+    fun buy(item: String): JSONObject =
+        JSONObject().put("type", TYPE_BUY).put("item", item.lowercase())
+
+    /** VS buy phase: done shopping, ready for the round to start. */
+    fun buyDone(): JSONObject = JSONObject().put("type", TYPE_BUY_DONE)
+
+    /** VS: use one carried medkit (+50 HP, server-validated). */
+    fun useMedkit(): JSONObject = JSONObject().put("type", TYPE_USE_MEDKIT)
 
     fun joinRoom(room: String, name: String, playerId: String?): JSONObject =
         JSONObject().put("type", TYPE_JOIN_ROOM)
@@ -128,7 +182,11 @@ object Protocol {
             val playerId: String,
             val config: GameConfig,
             /** Arena spawn for this player; null on old servers. */
-            val spawnPosition: Vector3? = null
+            val spawnPosition: Vector3? = null,
+            /** "ffa" / "vs"; old servers omit it and mean FFA. */
+            val mode: String = MODE_FFA,
+            /** Roster when the server includes it (VS team assignment). */
+            val players: List<RemotePlayer> = emptyList()
         ) : ServerMessage() {
             override val type = TYPE_ROOM_CREATED
         }
@@ -139,7 +197,8 @@ object Protocol {
             val role: String,
             val config: GameConfig,
             val players: List<RemotePlayer>,
-            val spawnPosition: Vector3? = null
+            val spawnPosition: Vector3? = null,
+            val mode: String = MODE_FFA
         ) : ServerMessage() {
             override val type = TYPE_JOINED
         }
@@ -168,7 +227,11 @@ object Protocol {
         data class MatchStart(
             val startsInMs: Long,
             val round: Int,
-            val config: GameConfig
+            val config: GameConfig,
+            val mode: String = MODE_FFA,
+            /** VS team score when included; null keeps the mirrored score. */
+            val teamScoreA: Int? = null,
+            val teamScoreB: Int? = null
         ) : ServerMessage() {
             override val type = TYPE_MATCH_START
         }
@@ -176,9 +239,64 @@ object Protocol {
         data class State(
             val timeRemainingMs: Long,
             val players: List<RemotePlayer>,
-            val loot: List<LootItem> = emptyList()
+            val loot: List<LootItem> = emptyList(),
+            /** Null on old servers (keep current mode). */
+            val mode: String? = null,
+            /** Server phase, e.g. "buy" / "playing" in VS; null when omitted. */
+            val phase: String? = null,
+            val round: Int? = null,
+            val teamScoreA: Int? = null,
+            val teamScoreB: Int? = null,
+            /** VS buy countdown remaining; null outside the buy phase. */
+            val buyTimeLeftMs: Long? = null
         ) : ServerMessage() {
             override val type = TYPE_STATE
+        }
+
+        /** VS: a buy phase opened (15 s); round starts when it ends / all ready. */
+        data class BuyPhase(
+            val round: Int,
+            val endsInMs: Long,
+            val teamScoreA: Int? = null,
+            val teamScoreB: Int? = null,
+            val mode: String = MODE_VS
+        ) : ServerMessage() {
+            override val type = TYPE_BUY_PHASE
+        }
+
+        /** VS: outcome of a `buy` intent; economy fields null when omitted. */
+        data class BuyResult(
+            val ok: Boolean,
+            val item: String,
+            val reason: String? = null,
+            val money: Int? = null,
+            val weapon: String? = null,
+            val armor: Int? = null,
+            val medkits: Int? = null,
+            val ammo: Int? = null
+        ) : ServerMessage() {
+            override val type = TYPE_BUY_RESULT
+        }
+
+        /** VS: outcome of a `use_medkit` intent. */
+        data class MedkitResult(
+            val ok: Boolean,
+            val hp: Int? = null,
+            val medkits: Int? = null,
+            val reason: String? = null
+        ) : ServerMessage() {
+            override val type = TYPE_MEDKIT_RESULT
+        }
+
+        /** VS: one round finished; a buy phase (or match_end) follows. */
+        data class RoundEnd(
+            val winnerTeam: String?,
+            val reason: String,
+            val round: Int,
+            val teamScoreA: Int? = null,
+            val teamScoreB: Int? = null
+        ) : ServerMessage() {
+            override val type = TYPE_ROUND_END
         }
 
         data class HitConfirmed(
@@ -187,7 +305,11 @@ object Protocol {
             val damage: Int,
             val targetHealth: Int,
             /** True for a headshot (36 base damage vs 18 body). Absent on old servers. */
-            val headshot: Boolean = false
+            val headshot: Boolean = false,
+            /** VS armor split: damage absorbed by armor / dealt to HP / armor left. */
+            val armorDamage: Int? = null,
+            val hpDamage: Int? = null,
+            val targetArmor: Int? = null
         ) : ServerMessage() {
             override val type = TYPE_HIT_CONFIRMED
         }
@@ -199,7 +321,12 @@ object Protocol {
         data class MatchEnd(
             val winnerId: String?,
             val reason: String,
-            val scores: Map<String, Int>
+            val scores: Map<String, Int>,
+            /** VS: winning team "A"/"B" (winnerId is null in VS). */
+            val winnerTeam: String? = null,
+            val teamScoreA: Int? = null,
+            val teamScoreB: Int? = null,
+            val mode: String? = null
         ) : ServerMessage() {
             override val type = TYPE_MATCH_END
         }
@@ -248,7 +375,14 @@ object Protocol {
         val weapon: String? = null,
         val isHost: Boolean = false,
         /** Server spawn point; changes on respawn, own entry drives pose origin. */
-        val spawnPosition: Vector3? = null
+        val spawnPosition: Vector3? = null,
+        /** VS team "A"/"B"; null in FFA / on old servers. */
+        val team: String? = null,
+        /** VS economy; null when the server predates VS (keep local values). */
+        val money: Int? = null,
+        val armor: Int? = null,
+        val medkits: Int? = null,
+        val buyDone: Boolean? = null
     )
 
     /** A loot drop on the arena floor: medkit / ammo / weapon_smg / weapon_sniper. */
@@ -281,7 +415,9 @@ object Protocol {
                 room = json.optString("room"),
                 playerId = json.optString("player_id"),
                 config = readConfig(json.optJSONObject("config")),
-                spawnPosition = readSpawn(json)
+                spawnPosition = readSpawn(json),
+                mode = readMode(json) ?: MODE_FFA,
+                players = readPlayers(json.optJSONArray("players"))
             )
 
             TYPE_JOINED -> ServerMessage.Joined(
@@ -290,7 +426,8 @@ object Protocol {
                 role = json.optString("role", "guest"),
                 config = readConfig(json.optJSONObject("config")),
                 players = readPlayers(json.optJSONArray("players")),
-                spawnPosition = readSpawn(json)
+                spawnPosition = readSpawn(json),
+                mode = readMode(json) ?: MODE_FFA
             )
 
             TYPE_PLAYER_JOINED -> ServerMessage.PlayerJoined(
@@ -315,13 +452,62 @@ object Protocol {
             TYPE_MATCH_START -> ServerMessage.MatchStart(
                 startsInMs = json.optLong("starts_in_ms", 3_000L),
                 round = json.optInt("round", 1),
-                config = readConfig(json.optJSONObject("config"))
+                config = readConfig(json.optJSONObject("config")),
+                mode = readMode(json) ?: MODE_FFA,
+                teamScoreA = readTeamScore(json).first,
+                teamScoreB = readTeamScore(json).second
             )
 
             TYPE_STATE -> ServerMessage.State(
                 timeRemainingMs = json.optLong("time_left_ms", 0L).coerceAtLeast(0L),
                 players = readPlayers(json.optJSONArray("players")),
-                loot = readLoot(json.optJSONArray("loot"))
+                loot = readLoot(json.optJSONArray("loot")),
+                mode = readMode(json),
+                phase = optNullableString(json, "phase")?.lowercase(),
+                round = if (json.has("round") && !json.isNull("round")) {
+                    json.optInt("round", 1).coerceAtLeast(1)
+                } else null,
+                teamScoreA = readTeamScore(json).first,
+                teamScoreB = readTeamScore(json).second,
+                buyTimeLeftMs = if (json.has("buy_time_left_ms") &&
+                    !json.isNull("buy_time_left_ms")
+                ) {
+                    json.optLong("buy_time_left_ms", 0L).coerceAtLeast(0L)
+                } else null
+            )
+
+            TYPE_BUY_PHASE -> ServerMessage.BuyPhase(
+                round = json.optInt("round", 1).coerceAtLeast(1),
+                endsInMs = json.optLong("ends_in_ms", 15_000L).coerceAtLeast(0L),
+                teamScoreA = readTeamScore(json).first,
+                teamScoreB = readTeamScore(json).second,
+                mode = readMode(json) ?: MODE_VS
+            )
+
+            TYPE_BUY_RESULT -> ServerMessage.BuyResult(
+                ok = json.optBoolean("ok", false),
+                item = json.optString("item").lowercase(),
+                reason = optNullableString(json, "reason"),
+                money = optNullableInt(json, "money"),
+                weapon = optNullableString(json, "weapon")?.lowercase(),
+                armor = optNullableInt(json, "armor"),
+                medkits = optNullableInt(json, "medkits"),
+                ammo = optNullableInt(json, "ammo")
+            )
+
+            TYPE_MEDKIT_RESULT -> ServerMessage.MedkitResult(
+                ok = json.optBoolean("ok", false),
+                hp = optNullableInt(json, "hp") ?: optNullableInt(json, "health"),
+                medkits = optNullableInt(json, "medkits"),
+                reason = optNullableString(json, "reason")
+            )
+
+            TYPE_ROUND_END -> ServerMessage.RoundEnd(
+                winnerTeam = readTeam(json, "winner_team"),
+                reason = json.optString("reason"),
+                round = json.optInt("round", 1).coerceAtLeast(1),
+                teamScoreA = readTeamScore(json).first,
+                teamScoreB = readTeamScore(json).second
             )
 
             TYPE_PICKUP_RESULT -> ServerMessage.PickupResult(
@@ -340,15 +526,23 @@ object Protocol {
                 target = json.optString("target"),
                 damage = json.optInt("damage", 0).coerceIn(0, 10_000),
                 targetHealth = json.optInt("target_health", 0).coerceIn(0, 10_000),
-                headshot = json.optBoolean("headshot", false)
+                headshot = json.optBoolean("headshot", false),
+                armorDamage = optNullableInt(json, "armor_damage"),
+                hpDamage = optNullableInt(json, "hp_damage"),
+                targetArmor = optNullableInt(json, "target_armor")
             )
 
             TYPE_HIT_REJECTED -> ServerMessage.HitRejected(reason = json.optString("reason"))
 
             TYPE_MATCH_END -> ServerMessage.MatchEnd(
-                winnerId = json.optString("winner_id").ifEmpty { null },
+                // VS sends winner_id:null; org.json would stringify that as "null".
+                winnerId = optNullableString(json, "winner_id"),
                 reason = json.optString("reason"),
-                scores = readScores(json.optJSONObject("scores"))
+                scores = readScores(json.optJSONObject("scores")),
+                winnerTeam = readTeam(json, "winner_team"),
+                teamScoreA = readTeamScore(json).first,
+                teamScoreB = readTeamScore(json).second,
+                mode = readMode(json)
             )
 
             TYPE_REMATCH_STATE -> ServerMessage.RematchState(
@@ -367,6 +561,45 @@ object Protocol {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * String field or null when absent / JSON null / blank. Plain `optString`
+     * turns a JSON null into the literal "null", which must never leak into
+     * ids or team names (VS match_end sends `winner_id: null`).
+     */
+    fun optNullableString(json: JSONObject, key: String): String? {
+        if (!json.has(key) || json.isNull(key)) return null
+        return json.optString(key).trim().ifEmpty { null }
+            ?.takeUnless { it == "null" }
+    }
+
+    /** Int field or null when absent / JSON null (old servers omit VS fields). */
+    fun optNullableInt(json: JSONObject, key: String): Int? =
+        if (json.has(key) && !json.isNull(key)) {
+            json.optInt(key, 0).coerceIn(-100_000, 1_000_000)
+        } else null
+
+    /** "ffa" / "vs" from a `mode` field; null when absent or unrecognised. */
+    fun readMode(json: JSONObject): String? =
+        when (optNullableString(json, "mode")?.lowercase()) {
+            MODE_VS -> MODE_VS
+            MODE_FFA -> MODE_FFA
+            else -> null
+        }
+
+    /** Team "A"/"B" from [key] (default "team"); null in FFA. */
+    fun readTeam(json: JSONObject, key: String = "team"): String? =
+        when (optNullableString(json, key)?.uppercase()) {
+            TEAM_A -> TEAM_A
+            TEAM_B -> TEAM_B
+            else -> null
+        }
+
+    /** `team_score: {A, B}` as a pair; (null, null) when absent. */
+    fun readTeamScore(json: JSONObject): Pair<Int?, Int?> {
+        val score = json.optJSONObject("team_score") ?: return null to null
+        return optNullableInt(score, TEAM_A) to optNullableInt(score, TEAM_B)
+    }
 
     /** spawn_position (Phase 2) or spawn_pos; null when absent/malformed. */
     fun readSpawn(json: JSONObject): Vector3? {
@@ -434,7 +667,14 @@ object Protocol {
                 reloading = if (o.has("reloading")) o.optBoolean("reloading", false) else null,
                 weapon = o.optString("weapon").ifEmpty { null },
                 isHost = o.optBoolean("is_host", o.optBoolean("host", false)),
-                spawnPosition = readSpawn(o)
+                spawnPosition = readSpawn(o),
+                team = readTeam(o),
+                money = optNullableInt(o, "money")?.coerceAtLeast(0),
+                armor = optNullableInt(o, "armor")?.coerceIn(0, VS_MAX_ARMOR),
+                medkits = optNullableInt(o, "medkits")?.coerceIn(0, VS_MAX_MEDKITS),
+                buyDone = if (o.has("buy_done") && !o.isNull("buy_done")) {
+                    o.optBoolean("buy_done", false)
+                } else null
             )
         }
         return result

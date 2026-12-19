@@ -39,3 +39,5 @@ Thumbs.db
 *.mp4
 *.mkv
 *.iso
+# ---- Hosted APK (built artifact, deployed to Cloudflare assets; see README) ----
+web/ar-battle.apk

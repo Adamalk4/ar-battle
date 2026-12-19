@@ -19,6 +19,27 @@ authoritative for health, score, hit validation and the match clock.
 
 ---
 
+## Mode VS (team versus, Clash Squad style)
+
+Host memilih **FFA** (8 pemain, loot di tanah) atau **VS** saat membuat room.
+Mode VS: **4v4** (Tim A biru vs Tim B merah), auto-balance saat join, bisa pindah
+tim di lobby, friendly fire mati, spawn berhadapan. Menang ronde dengan
+menghabisi tim lawan (tidak ada respawn di dalam ronde; yang gugur menunggu
+ronde berikutnya) atau unggul jumlah pemain hidup/HP saat timer ronde (100
+detik) habis — seri tidak dapat poin. **Pertama sampai 4 ronde menang** jadi
+juara match.
+
+**Buy system** (menggantikan loot tanah di VS): buy phase 15 detik sebelum
+tiap ronde (skip kalau semua pencet SIAP). Mulai $800, kill +$300, menang
+ronde +$1400, kalah +$900, seri +$900 dua-duanya. Harga: SMG $1200, Sniper
+$2000, Medkit $300 (+50 HP, maks 3, tombol HEAL), Armor $600 (pool 50
+menyerap damage duluan), Ammo $200 (isi magasin). Pistol gratis tiap ronde;
+senjata beli hilang kalau mati, yang selamat mempertahankan senjata + armor;
+uang dan medkit terbawa antar ronde. Semua divalidasi server (Cloudflare
+Durable Objects produksi + Rust fallback, protokol sama).
+
+---
+
 ## What works today (verified) vs. what is planned
 
 Being explicit here, because a game foundation is only useful if you know its edges.
@@ -253,3 +274,20 @@ players will see "hit" feedback the server rejects.
 ## License
 
 MIT (see `LICENSE`). ARCore and CameraX are governed by their own licenses.
+## Download / distribusi ke teman
+
+Halaman resmi: **https://ar-battle-server.adamalk4.workers.dev/download**
+(tombol APK Android + opsi main di browser + QR). APK dihost sebagai static
+asset Cloudflare dari `web/ar-battle.apk` (±8,4 MB, di bawah batas 25 MiB/file
+Workers Static Assets). APK-nya build debug buat main bareng teman, bukan
+Play Store — halaman download sudah menjelaskan izin "sumber tidak dikenal".
+
+Proses rilis APK baru:
+1. Naikkan `versionCode`/`versionName` di `app/build.gradle.kts`.
+2. `./gradlew assembleDebug`
+3. `cp app/build/outputs/apk/debug/app-debug.apk web/ar-battle.apk`
+   (file ini gitignored — binary tidak masuk repo, tapi ikut ter-deploy).
+4. Update versi + tanggal di `web/download.html`.
+5. `cd cloudflare && npm run deploy`, lalu verifikasi
+   `curl -I https://ar-battle-server.adamalk4.workers.dev/ar-battle.apk`
+   balas 200 dengan ukuran yang benar.

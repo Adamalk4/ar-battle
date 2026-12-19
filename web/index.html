@@ -207,6 +207,14 @@
   #status { margin-top:9px; font-size:14px; line-height:1.5; background:rgba(255,255,255,.07);
     border-radius:10px; padding:8px 11px; min-height:38px; }
   .hint { font-size:12px; opacity:.72; line-height:1.5; margin-top:10px; }
+  /* download distribution (lobby only, hidden during a match) */
+  #shareRow { display:flex; gap:8px; margin:2px 0 10px; }
+  #shareRow button, #shareRow a { flex:1; padding:9px 8px; border-radius:12px; font-size:14px;
+    font-weight:800; text-align:center; text-decoration:none; color:#ffd166;
+    background:rgba(255,209,102,.12); border:1px solid rgba(255,209,102,.45); }
+  #shareRow a { display:flex; align-items:center; justify-content:center; color:#fff;
+    background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.2); }
+  #shareRow a:active { transform:scale(.98); }
   #menuBtn { position:fixed; z-index:41; left:calc(env(safe-area-inset-left) + 12px);
     bottom:calc(env(safe-area-inset-bottom) + 14px); flex:none; width:auto; padding:11px 18px;
     border-radius:999px; display:none; background:rgba(8,12,28,.8); }
@@ -286,6 +294,10 @@
   #cross.on-loot:before { background:linear-gradient(to bottom, #2ee6a8 0 32%, transparent 32% 68%, #2ee6a8 68% 100%); }
   #cross.on-loot:after { background:linear-gradient(to right, #2ee6a8 0 32%, transparent 32% 68%, #2ee6a8 68% 100%); }
   #cross.on-loot .dot { background:#2ee6a8; }
+  /* teammate under crosshair: blue, never red (VS friendly-fire warning) */
+  #cross.on-teammate:before { background:linear-gradient(to bottom, #38b6ff 0 32%, transparent 32% 68%, #38b6ff 68% 100%); }
+  #cross.on-teammate:after { background:linear-gradient(to right, #38b6ff 0 32%, transparent 32% 68%, #38b6ff 68% 100%); }
+  #cross.on-teammate .dot { background:#38b6ff; }
   /* weapon viewmodel variants */
   #smgParts, #sniperParts, #smgMag { display:none; }
   #viewmodel.weapon-smg #smgParts, #viewmodel.weapon-smg #smgMag { display:block; }
@@ -298,6 +310,101 @@
   #viewmodel.weapon-sniper.recoil { transform:translate(12px,26px) rotate(4.5deg); transition:transform .07s ease-out; }
   #viewmodel.weapon-smg #muzzle { left:11%; top:16%; }
   #viewmodel.weapon-sniper #muzzle { left:3.5%; top:11%; }
+
+  /* ---- Mode VS ---- */
+  .modeToggle { display:flex; gap:6px; margin-top:4px; }
+  .modeToggle button { padding:10px 4px; font-size:15px; border-radius:10px; line-height:1.25; }
+  .modeToggle button span { display:block; font-size:10px; font-weight:600; opacity:.78; }
+  .modeToggle button.selected { outline:2px solid #ffd166; background:rgba(255,209,102,.18); }
+  #roomModeLine { font-size:14px; font-weight:800; margin-top:3px; }
+  .teamA-text { color:#5cc8ff; } .teamB-text { color:#ff8a9b; }
+  #vsLobby { display:none; }
+  .teamCols { display:flex; gap:8px; }
+  .teamCol { flex:1; min-width:0; border-radius:12px; padding:7px 9px;
+    background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.14); }
+  .teamCol.A { border-top:4px solid #38b6ff; }
+  .teamCol.B { border-top:4px solid #ff5468; }
+  .teamCol.mine { background:rgba(255,209,102,.12); outline:2px solid rgba(255,209,102,.65); }
+  .teamCol h3 { margin:0 0 4px; font-size:14px; letter-spacing:.5px; }
+  .teamCol.A h3 { color:#5cc8ff; } .teamCol.B h3 { color:#ff8a9b; }
+  .trow { display:flex; justify-content:space-between; gap:6px; padding:3px 0; font-size:13px; }
+  .trow .pname { font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .trow .pmeta { opacity:.85; white-space:nowrap; font-size:11px; }
+  .trow.me .pname { color:#7CFC9B; }
+  .trow.off { opacity:.45; }
+  .tempty { font-size:12px; opacity:.6; padding:3px 0; }
+  #switchTeamBtn { width:100%; margin-top:8px; }
+
+  #buyPanel { position:fixed; z-index:46; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:min(660px, calc(100vw - 28px)); max-height:calc(100dvh - 24px); overflow-y:auto;
+    -webkit-overflow-scrolling:touch; touch-action:pan-y; display:none; text-align:center;
+    background:rgba(10,15,34,.93); border:1px solid rgba(255,255,255,.2); border-radius:20px;
+    padding:14px 16px; backdrop-filter:blur(8px); box-shadow:0 18px 50px rgba(0,0,0,.55); }
+  #buyPanel h2 { margin:0; font-size:26px; letter-spacing:.5px; }
+  #buyTop { display:flex; justify-content:center; gap:14px; align-items:center; margin:5px 0 2px;
+    font-size:16px; font-weight:800; flex-wrap:wrap; }
+  #buyCountdown { font-size:30px; font-weight:900; color:#ffd166; min-width:52px; }
+  #buyCountdown.urgent { color:#ff5468; }
+  #buyMoney { color:#7CFC9B; font-size:20px; }
+  #buyCurrent { font-size:13px; opacity:.9; margin:2px 0 9px; }
+  .shopGrid { display:grid; grid-template-columns:repeat(5, 1fr); gap:7px; }
+  @media (max-width:640px) { .shopGrid { grid-template-columns:repeat(3, 1fr); } }
+  .shopBtn { padding:10px 3px; border-radius:12px; font-size:15px; line-height:1.3; }
+  .shopBtn .price { display:block; color:#7CFC9B; font-size:14px; }
+  .shopBtn .desc { display:block; font-size:10px; font-weight:600; opacity:.78; }
+  .shopBtn:disabled .price { color:inherit; }
+  #buyFeedback { min-height:21px; font-size:14px; font-weight:700; margin:8px 0 2px; }
+  #buyFeedback.ok { color:#7CFC9B; } #buyFeedback.err { color:#ff8a9b; }
+  #buyRoster { display:flex; flex-wrap:wrap; gap:5px; justify-content:center; margin:5px 0 9px; }
+  #buyRoster span { font-size:11px; font-weight:800; padding:4px 9px; border-radius:999px;
+    background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.22); opacity:.75; }
+  #buyRoster span.done { opacity:1; border-color:#2ee6a8; color:#7CFC9B; }
+  #buyRoster span.tA { box-shadow:inset 3px 0 0 #38b6ff; }
+  #buyRoster span.tB { box-shadow:inset 3px 0 0 #ff5468; }
+  #buyDoneBtn { width:100%; padding:15px; font-size:21px; border-radius:14px; }
+
+  #vsBar { display:none; justify-content:space-between; align-items:flex-start; gap:10px; margin-top:7px; }
+  .vsPill { background:rgba(8,12,28,.62); border:1px solid rgba(255,255,255,.18); border-radius:12px;
+    padding:6px 11px; font-size:14px; font-weight:800; backdrop-filter:blur(4px);
+    display:flex; gap:12px; align-items:center; }
+  #healBtn { flex:none; width:auto; padding:8px 16px; border-radius:999px; font-size:14px;
+    pointer-events:auto; background:linear-gradient(135deg,#2ee6a8,#38b6ff); border:none; color:#06231c; }
+  #teamStatus { flex-direction:column; align-items:stretch; gap:2px; font-size:12px; min-width:132px; }
+  #teamStatus .tsTitle { font-size:10px; letter-spacing:1px; opacity:.75; }
+  #teamStatus .tsRow { display:flex; justify-content:space-between; gap:10px; font-weight:700; }
+  #teamStatus .tsRow.dead { opacity:.5; }
+  #armorRow { display:none; align-items:center; gap:6px; margin-top:4px; font-size:11px; font-weight:800; }
+  #armorRow .bar { flex:1; margin-top:0; height:8px; }
+  #myArmorFill { background:linear-gradient(90deg,#38b6ff,#9be7ff); }
+
+  .oppMarker.friendly .ring { border-color:#38b6ff;
+    background:radial-gradient(circle, rgba(56,182,255,.26) 0%, rgba(56,182,255,.06) 65%, transparent 72%);
+    box-shadow:0 0 18px rgba(56,182,255,.55), inset 0 0 14px rgba(56,182,255,.35); }
+  .oppMarker.friendly .tag { color:#9be7ff; }
+  .oppMarker.friendly .hpbar > div { background:linear-gradient(90deg,#2ee6a8,#7CFC9B); }
+  .oppMarker.enemy .tag { color:#ffb3bc; }
+
+  #killFeed { position:fixed; z-index:26; left:calc(env(safe-area-inset-left) + 12px);
+    top:calc(env(safe-area-inset-top) + 118px); display:none; pointer-events:none;
+    flex-direction:column; gap:4px; align-items:flex-start; }
+  #killFeed div { background:rgba(8,12,28,.72); border:1px solid rgba(255,255,255,.18);
+    border-radius:999px; padding:4px 12px; font-size:13px; font-weight:700; }
+  #deadBanner { position:fixed; z-index:44; left:50%; top:24%; transform:translateX(-50%);
+    display:none; text-align:center; pointer-events:none; white-space:nowrap;
+    background:rgba(40,6,14,.82); border:1px solid rgba(255,84,104,.6); border-radius:16px;
+    padding:13px 24px; font-size:22px; font-weight:900; }
+  #deadBanner span { display:block; font-size:13px; font-weight:600; opacity:.85; margin-top:3px; }
+  #roundBanner { position:fixed; z-index:52; inset:0; display:none; align-items:center;
+    justify-content:center; flex-direction:column; text-align:center; pointer-events:none;
+    background:rgba(7,11,24,.45); padding:20px; }
+  #roundBannerTitle { font-size:min(54px, 9vw); font-weight:900; letter-spacing:1px;
+    text-shadow:0 6px 40px rgba(0,0,0,.85); }
+  #roundBannerSub { font-size:20px; font-weight:800; margin-top:6px;
+    text-shadow:0 3px 16px rgba(0,0,0,.9); }
+  #friendlyMark { position:fixed; left:50%; top:calc(50% + 78px); transform:translateX(-50%);
+    z-index:31; display:none; pointer-events:none; white-space:nowrap;
+    background:rgba(10,40,70,.85); border:1px solid #38b6ff; color:#9be7ff;
+    border-radius:999px; padding:5px 16px; font-size:16px; font-weight:900; }
 </style>
 </head>
 <body>
@@ -436,27 +543,49 @@
 <div id="hud">
   <div class="hudrow">
     <div class="hpbox"><div class="nm"><span id="myName">Kamu</span><span id="myHpNum">100</span></div>
-      <div class="bar"><div id="myHpFill"></div></div></div>
+      <div class="bar"><div id="myHpFill"></div></div>
+      <div id="armorRow"><span>🛡</span><div class="bar"><div id="myArmorFill"></div></div><span id="myArmorNum">0</span></div></div>
     <div id="midbox"><div id="timer">2:00</div><div id="roundScore">Ronde 1 · 0 - 0</div></div>
     <div class="hpbox"><div class="nm"><span id="opName">Lawan</span><span id="opHpNum">100</span></div>
       <div class="bar"><div id="opHpFill"></div></div></div>
   </div>
+  <div id="vsBar">
+    <div class="vsPill"><span id="vsMoney">💰 $800</span><span id="vsArmor">🛡 0</span><span id="vsMedkits">✚ 0</span>
+      <button id="healBtn" type="button">HEAL ✚</button></div>
+    <div class="vsPill" id="teamStatus"></div>
+  </div>
 </div>
+<div id="killFeed"></div>
+<div id="deadBanner">💀 Kamu gugur<span>Tunggu ronde berikutnya — tetap bisa lihat-lihat sekitar</span></div>
+<div id="roundBanner"><div id="roundBannerTitle"></div><div id="roundBannerSub"></div></div>
+<div id="friendlyMark">🛡 Teman sendiri!</div>
 
 <div id="panel">
   <h1>AR <span class="accent">BATTLE</span></h1>
   <div class="sub">Versi web buat iPad. Main bareng lawan di HP Android, satu room yang sama.</div>
+
+  <div id="shareRow">
+    <button type="button" id="shareBtn" aria-live="polite">📲 Ajak Teman</button>
+    <a id="downloadLink" href="/download">Download APK</a>
+  </div>
 
   <button id="sensorBtn" class="good" style="width:100%">📷 Aktifkan Kamera + Gerak</button>
   <div class="hint" id="sensorHint">Tap dulu biar kamera belakang nyala dan arah iPad kebaca. Kalau ditolak, tetap bisa main pakai geser layar buat bidik.</div>
 
   <label>NAMA KAMU</label>
   <input id="nameInput" value="Adek" maxlength="24" autocomplete="off">
+  <label>MODE (BUAT ROOM BARU)</label>
+  <div class="modeToggle" id="modeToggle">
+    <button type="button" id="modeFfaBtn" class="selected">FFA<span>semua lawan semua · maks 8</span></button>
+    <button type="button" id="modeVsBtn">VS ⚔<span>tim lawan tim · beli senjata · duluan 4 ronde</span></button>
+  </div>
+  <div id="loadoutWrap">
   <label>SENJATA (LOADOUT)</label>
   <div class="loadout" id="loadout">
     <button type="button" class="chip selected" data-weapon="pistol">PISTOL<span>18 dmg · mag 12</span></button>
     <button type="button" class="chip" data-weapon="smg">SMG<span>10 dmg · mag 30 · cepat</span></button>
     <button type="button" class="chip" data-weapon="sniper">SNIPER<span>55 dmg · mag 5 · scope</span></button>
+  </div>
   </div>
   <label>SERVER</label>
   <input id="serverInput" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -469,10 +598,18 @@
     <button id="joinBtn">JOIN ROOM</button>
   </div>
 
-  <div id="roomBig"><div class="lbl">KODE ROOM</div><div class="code" id="roomCodeBig">----</div></div>
+  <div id="roomBig"><div class="lbl">KODE ROOM</div><div class="code" id="roomCodeBig">----</div>
+    <div id="roomModeLine"></div></div>
 
-  <label>PEMAIN <span id="playerCount"></span></label>
+  <label id="playerLabel">PEMAIN <span id="playerCount"></span></label>
   <div id="playerList"><div class="prow"><span class="pname">Belum masuk room</span><span class="pmeta">maks 8 pemain</span></div></div>
+  <div id="vsLobby">
+    <div class="teamCols">
+      <div class="teamCol A" id="teamColA"><h3>🔵 TIM A</h3><div id="teamAList"></div></div>
+      <div class="teamCol B" id="teamColB"><h3>🔴 TIM B</h3><div id="teamBList"></div></div>
+    </div>
+    <button id="switchTeamBtn" type="button">⇄ Pindah Tim</button>
+  </div>
 
   <div class="btnrow">
     <button id="syncBtn" disabled>SYNC ARENA</button>
@@ -489,6 +626,8 @@
     crosshair di tengah (jadi <b style="color:#ff5468">merah</b> kalau bidikan pas ke lawan,
     <b style="color:#2ee6a8">hijau</b> kalau pas ke loot), tembak pakai tombol FIRE.
     Pilih senjata di loadout sebelum START (host yang start, min. 2 pemain, maks 8 FFA).
+    Mode <b>VS</b>: tim lawan tim, tiap ronde ada fase beli senjata pakai uang ($800 awal, kill +$300),
+    yang duluan menang 4 ronde juara; gugur = nunggu ronde berikutnya, teman setim nggak bisa ditembak.
     Tap <b>RELOAD</b> buat isi ulang, bidik tengah marker buat headshot (damage 2x).
     Loot di lantai (medkit/ammo/senjata) diambil pakai tombol <b>AMBIL</b> yang muncul pas crosshair dekat loot.<br><br>
     Biar kayak app: di Safari tap <b>Share</b> → <b>Add to Home Screen</b>.</div>
@@ -503,6 +642,22 @@
 <div id="miniLoadout"><span data-w="pistol">PISTOL</span><span data-w="smg">SMG</span><span data-w="sniper">SNIPER</span></div>
 <div id="demoBadge">DEMO — NGGAK NYAMBUNG SERVER</div>
 <div id="countdown"></div>
+
+<div id="buyPanel">
+  <h2 id="buyTitle">RONDE 1 — BELI SENJATA</h2>
+  <div id="buyTop"><span id="buyScore">A 0 — 0 B</span><span id="buyCountdown">15</span><span id="buyMoney">💰 $800</span></div>
+  <div id="buyCurrent"></div>
+  <div class="shopGrid" id="shopGrid">
+    <button type="button" class="shopBtn" data-item="smg">SMG<span class="price">$1200</span><span class="desc">cepat · mag 30</span></button>
+    <button type="button" class="shopBtn" data-item="sniper">SNIPER<span class="price">$2000</span><span class="desc">55 dmg · scope</span></button>
+    <button type="button" class="shopBtn" data-item="medkit">MEDKIT ✚<span class="price">$300</span><span class="desc">+50 HP · maks 3</span></button>
+    <button type="button" class="shopBtn" data-item="armor">ARMOR 🛡<span class="price">$600</span><span class="desc">+50 armor</span></button>
+    <button type="button" class="shopBtn" data-item="ammo">AMMO<span class="price">$200</span><span class="desc">isi magazine</span></button>
+  </div>
+  <div id="buyFeedback"></div>
+  <div id="buyRoster"></div>
+  <button id="buyDoneBtn" class="good" type="button">SIAP ▶</button>
+</div>
 
 <div id="endbox">
   <h2 id="endTitle">Match selesai</h2>
@@ -527,7 +682,13 @@ const els = {};
  "rematchBtn","endLeaveBtn","flash","hitmark","hitX","dmgNum","dmgDir","viewmodel","muzzle",
  "ammoBox","ammoNum","ammoCur","weaponName","reloadBarWrap","reloadBar","reloadBtn",
  "playerList","playerCount","loadout","oppLayer","lootLayer","pickupBtn","miniLoadout",
- "demoBadge"].forEach(id => els[id] = $(id));
+ "demoBadge","modeToggle","modeFfaBtn","modeVsBtn","loadoutWrap","roomModeLine",
+ "playerLabel","vsLobby","teamColA","teamColB","teamAList","teamBList","switchTeamBtn",
+ "buyPanel","buyTitle","buyScore","buyCountdown","buyMoney","buyCurrent","shopGrid",
+ "buyFeedback","buyRoster","buyDoneBtn","vsBar","vsMoney","vsArmor","vsMedkits","healBtn",
+ "teamStatus","armorRow","myArmorFill","myArmorNum","killFeed","deadBanner",
+ "roundBanner","roundBannerTitle","roundBannerSub","friendlyMark",
+ "shareRow","shareBtn"].forEach(id => els[id] = $(id));
 
 const DEG = Math.PI / 180;
 // Demo is opt-in with exactly ?demo=1 and can never touch the network (send/connect guard).
@@ -567,9 +728,9 @@ let lootTarget = null;            // loot currently under crosshair (pickup butt
 let lastPickupAt = 0, lastPickupId = null;
 let wakeLock = null, wakeLockRequesting = false;
 const WEAPONS = {
-  pistol: { label: "PISTOL", damage: 18, headshot: 36, cooldown: 450,  mag: 12, reload: 1600 },
-  smg:    { label: "SMG",    damage: 10, headshot: 20, cooldown: 150,  mag: 30, reload: 2000 },
-  sniper: { label: "SNIPER", damage: 55, headshot: 110, cooldown: 1500, mag: 5,  reload: 2600 }
+  pistol: { label: "PISTOL", damage: 18, headshot: 36, cooldown: 450,  mag: 12, reload: 1600, range: 25 },
+  smg:    { label: "SMG",    damage: 10, headshot: 20, cooldown: 150,  mag: 30, reload: 2000, range: 20 },
+  sniper: { label: "SNIPER", damage: 55, headshot: 110, cooldown: 1500, mag: 5,  reload: 2600, range: 40 }
 };
 const validWeapon = w => (typeof w === "string" && WEAPONS[w]) ? w : null;
 let selectedWeapon = "pistol";    // loadout choice in lobby
@@ -578,7 +739,8 @@ let currentWeapon = "pistol";     // actually equipped (loot can change it mid-m
 // these; defaults match the shared spec so an older server still plays right.
 let config = { max_health:100, damage_per_hit:18, body_damage:18, headshot_damage:36,
   fire_cooldown_ms:450, match_duration_sec:120,
-  mag_size:12, reload_ms:1600, hit_tolerance_rad:0.055, target_radius_m:0.45 };
+  mag_size:12, reload_ms:1600, hit_tolerance_rad:0.055, target_radius_m:0.45,
+  weapon_range_m:25 };
 // Only known numeric keys, range-clamped: a bad config (0 health, negative
 // cooldown, NaN tolerance) must not break HUD math or enable fire spam.
 function mergeConfig(c) {
@@ -587,7 +749,9 @@ function mergeConfig(c) {
     headshot_damage: [0, 2000], fire_cooldown_ms: [100, 5000], match_duration_sec: [10, 3600],
     mag_size: [1, 100], reload_ms: [100, 10000], hit_tolerance_rad: [0.001, 1],
     hit_tolerance: [0.001, 1], tolerance_rad: [0.001, 1], hit_tolerance_deg: [0.1, 60],
-    target_radius_m: [0.05, 3], target_radius: [0.05, 3], radius_m: [0.05, 3] };
+    hit_angular_tolerance_rad: [0.001, 1],
+    target_radius_m: [0.05, 3], target_radius: [0.05, 3], radius_m: [0.05, 3],
+    player_marker_radius_m: [0.05, 3], weapon_range_m: [1, 200] };
   for (const k in ranges)
     if (k in c) config[k] = clampNum(c[k], ranges[k][0], ranges[k][1], config[k]);
   if (c.weapons && typeof c.weapons === "object") {   // per-weapon stats from server
@@ -601,15 +765,17 @@ function mergeConfig(c) {
       cur.cooldown = clampNum(sw.fire_cooldown_ms ?? sw.cooldown_ms ?? sw.cooldown, 50, 5000, cur.cooldown);
       cur.mag      = Math.round(clampNum(sw.mag_size ?? sw.mag, 1, 100, cur.mag));
       cur.reload   = clampNum(sw.reload_ms ?? sw.reload, 100, 10000, cur.reload);
+      cur.range    = clampNum(sw.range_m ?? sw.range, 1, 200, cur.range);
       config.weapons[w] = cur;
     }
   }
 }
 // Tolerate alternate key spellings from the server for tolerance / radius.
-const hitTolerance = () => clampNum(config.hit_tolerance_rad ?? config.hit_tolerance ??
-  config.tolerance_rad ??
+const hitTolerance = () => clampNum(config.hit_angular_tolerance_rad ??
+  config.hit_tolerance_rad ?? config.hit_tolerance ?? config.tolerance_rad ??
   (config.hit_tolerance_deg != null ? config.hit_tolerance_deg * DEG : 0.055), 0.001, 1, 0.055);
-const targetRadius = () => clampNum(config.target_radius_m ?? config.target_radius ??
+const targetRadius = () => clampNum(config.player_marker_radius_m ??
+  config.target_radius_m ?? config.target_radius ??
   config.radius_m ?? 0.45, 0.05, 3, 0.45);
 // Effective weapon stats: spec defaults, overridden by config.weapons[w].
 // Flat legacy config (mag_size etc.) only overrides pistol, so an old/generic
@@ -620,13 +786,14 @@ function weaponStats() {
   const st = { label: base.label,
     damage: num(over.damage, base.damage), headshot: num(over.headshot, base.headshot),
     cooldown: num(over.cooldown, base.cooldown), mag: num(over.mag, base.mag),
-    reload: num(over.reload, base.reload) };
+    reload: num(over.reload, base.reload), range: num(over.range, base.range) };
   if (currentWeapon === "pistol") {
     st.damage = clampNum(config.body_damage ?? config.damage_per_hit, 0, 1000, st.damage);
     st.headshot = clampNum(config.headshot_damage, 0, 2000, st.headshot);
     st.cooldown = clampNum(config.fire_cooldown_ms, 100, 5000, st.cooldown);
     st.mag = Math.round(clampNum(config.mag_size, 1, 100, st.mag));
     st.reload = clampNum(config.reload_ms, 100, 10000, st.reload);
+    if (!over.range) st.range = clampNum(config.weapon_range_m, 1, 200, st.range);
   }
   st.mag = Math.max(1, Math.round(st.mag));
   return st;
@@ -634,7 +801,33 @@ function weaponStats() {
 const magSize = () => weaponStats().mag;
 const reloadMs = () => weaponStats().reload;
 const cooldownMs = () => weaponStats().cooldown;
-let phase = "lobby";              // lobby | countdown | playing | ended
+const weaponRange = () => clampNum(weaponStats().range, 1, 200, 25);
+let phase = "lobby";              // lobby | countdown | buy | playing | ended
+// ---- Mode VS ----
+// Protocol: create_room{mode}; room_created/joined/state/match_start carry mode;
+// players add team/money/armor/medkits/buy_done; state adds round, team_score,
+// buy_time_left_ms, phase may be "buy", loot [] in VS.
+const SHOP = { smg: 1200, sniper: 2000, medkit: 300, armor: 600, ammo: 200 };
+const ARMOR_MAX = 50, MEDKIT_MAX = 3;
+let selectedMode = "ffa";         // lobby toggle (create only), default FFA
+let pendingMode = null;           // mode sent with create_room, until room_created
+let roomMode = "ffa";             // actual mode of the room we are in
+const isVs = () => roomMode === "vs";
+const validMode = m => (m === "vs" || m === "ffa") ? m : null;
+const validTeam = t => (t === "A" || t === "B") ? t : null;
+let myTeam = null, myMoney = 800, myArmor = 0, myMedkits = 0, myBuyDone = false, myDown = false;
+let teamScore = { A: 0, B: 0 };
+let buyTimeLeftMs = 0, buyEndsAt = 0, buyTickTimer = null, roundOver = false;
+let lastBuyAt = {}, lastHealAt = 0, lastSwitchAt = 0;
+function applyMode(m) { const v = validMode(m); if (v) roomMode = v; }
+function applyTeamScore(ts) {
+  if (!ts || typeof ts !== "object" || Array.isArray(ts)) return;
+  teamScore = { A: Math.round(clampNum(ts.A, 0, 99, teamScore.A)),
+                B: Math.round(clampNum(ts.B, 0, 99, teamScore.B)) };
+}
+const teamScoreText = () => "A " + teamScore.A + " — " + teamScore.B + " B";
+const isTeammate = pl => isVs() && !!myTeam && !!pl && pl.team === myTeam;
+const iAmDeadVs = () => isVs() && (myDown || myHealth <= 0);
 let round = 1, timeLeftMs = 120000, myScore = 0;
 let myReady = false, arenaSynced = false, syncSent = false;
 let tf = { yaw: 0, t: [0,0,0] };  // local -> arena: rotYaw(tf.yaw, p) + tf.t
@@ -819,7 +1012,7 @@ const myPitch = () => Math.asin(clamp(forward[1], -1, 1));
 // (tau 30 ms, wrap-aware) so finger jitter doesn't shake the crosshair.
 let dragging = null, targetYaw = 0, targetPitch = 0, lastDragStepAt = 0;
 addEventListener("pointerdown", e => {
-  if (e.target.closest("#panel, button, input, #endbox")) return;
+  if (e.target.closest("#panel, button, input, #endbox, #buyPanel")) return;
   dragging = { x: e.clientX, y: e.clientY };
 });
 addEventListener("pointermove", e => {
@@ -961,7 +1154,8 @@ function notePlayer(p) {
   if (id === null || id === undefined || id === "") return null;
   if (!players.has(id) && players.size >= 16) return null;   // defensive cap
   const pl = players.get(id) || { id, name: "Lawan", health: config.max_health, score: 0,
-    ready: false, connected: true, pos: null, yaw: 0, down: false, role: null, weapon: null };
+    ready: false, connected: true, pos: null, yaw: 0, down: false, role: null, weapon: null,
+    team: null, money: 800, armor: 0, medkits: 0, buy_done: false };
   if (p.name !== undefined) pl.name = cleanText(p.name, pl.name, 32);
   if (p.health !== undefined) pl.health = clampNum(p.health, 0, config.max_health, pl.health);
   if (p.score !== undefined) pl.score = Math.round(clampNum(p.score, -999, 9999, pl.score));
@@ -977,14 +1171,27 @@ function notePlayer(p) {
   if (p.is_host !== undefined) pl.role = p.is_host ? "host" : (pl.role === "host" ? "guest" : pl.role);
   const w = validWeapon(p.weapon ?? p.current_weapon ?? p.weapon_id);
   if (w) pl.weapon = w;
+  if (p.team !== undefined) pl.team = validTeam(p.team);
+  if (p.money !== undefined) pl.money = Math.round(clampNum(p.money, 0, 999999, pl.money));
+  if (p.armor !== undefined) pl.armor = Math.round(clampNum(p.armor, 0, ARMOR_MAX, pl.armor));
+  if (p.medkits !== undefined) pl.medkits = Math.round(clampNum(p.medkits, 0, MEDKIT_MAX, pl.medkits));
+  if (p.buy_done !== undefined) pl.buy_done = !!p.buy_done;
   players.set(id, pl);
+  if (id === myId) {                 // keep own VS mirrors in sync with roster
+    myTeam = pl.team; myMoney = pl.money; myArmor = pl.armor;
+    myMedkits = pl.medkits; myBuyDone = pl.buy_done; myDown = !!pl.down;
+  }
   if (id === myId && pl.role) isHost = pl.role === "host";
   return pl;
 }
 const opponents = () => [...players.values()].filter(pl => pl.id !== myId);
-const aliveOpponents = () => opponents().filter(pl =>
+const enemies = () => opponents().filter(pl => !isTeammate(pl));
+const teammates = () => opponents().filter(pl => isTeammate(pl));
+const aliveOthers = () => opponents().filter(pl =>
   pl.connected !== false && !pl.down && pl.health > 0 && pl.pos);
-function nearestOpponent() {
+const aliveOpponents = () => enemies().filter(pl =>
+  pl.connected !== false && !pl.down && pl.health > 0 && pl.pos);
+function nearestOpponent() {          // nearest ENEMY (teammates never targeted)
   const me = myArenaPos();
   let best = null, bestD = Infinity;
   for (const pl of aliveOpponents()) {
@@ -993,26 +1200,110 @@ function nearestOpponent() {
   }
   return best;
 }
-let playerListSig = "";
-function renderPlayerList() {
-  const rows = [];
-  if (roomCode) {
-    const me = players.get(myId);
-    rows.push({ id: myId, name: playerName(), ready: myReady, connected: true,
-      role: isHost ? "host" : "guest", weapon: currentWeapon, score: myScore, me: true,
-      health: myHealth });
-    for (const pl of opponents()) rows.push(Object.assign({}, pl, { me: false }));
+// Mode toggle (create only) + room header + which lobby list is visible.
+// Joiners cannot pick a mode: toggle mirrors the room's mode and disables.
+function renderModeUi() {
+  const eff = roomCode ? roomMode : selectedMode;
+  els.modeFfaBtn.classList.toggle("selected", eff === "ffa");
+  els.modeVsBtn.classList.toggle("selected", eff === "vs");
+  els.modeFfaBtn.disabled = !!roomCode || connecting;
+  els.modeVsBtn.disabled = !!roomCode || connecting;
+  els.loadoutWrap.style.display = eff === "vs" ? "none" : "block";  // VS: buy replaces loadout
+  const vsLobby = !!roomCode && isVs();
+  els.vsLobby.style.display = vsLobby ? "block" : "none";
+  els.playerList.style.display = vsLobby ? "none" : "block";
+  els.playerLabel.style.display = vsLobby ? "none" : "block";
+  els.roomModeLine.textContent = !roomCode ? "" :
+    isVs() ? "Mode VS ⚔" + (myTeam ? " · Kamu Tim " + myTeam +
+      (myTeam === "A" ? " 🔵" : " 🔴") : " · tim belum kebagi") : "Mode FFA";
+  els.roomModeLine.className = isVs() && myTeam ? "team" + myTeam + "-text" : "";
+  els.switchTeamBtn.disabled = !vsLobby || !socketOpen() || phase !== "lobby";
+  els.switchTeamBtn.textContent = myTeam
+    ? "⇄ Pindah Tim (ke Tim " + (myTeam === "A" ? "B 🔴" : "A 🔵") + ")" : "⇄ Pindah Tim";
+}
+els.modeFfaBtn.addEventListener("click", () => {
+  if (roomCode || connecting) return;
+  selectedMode = "ffa"; ensureAudio(); sfx.select(); renderModeUi();
+});
+els.modeVsBtn.addEventListener("click", () => {
+  if (roomCode || connecting) return;
+  selectedMode = "vs"; ensureAudio(); sfx.select(); renderModeUi();
+});
+els.switchTeamBtn.addEventListener("click", () => {
+  if (!isVs() || phase !== "lobby" || !myTeam) return;
+  const now = Date.now();
+  if (now - lastSwitchAt < 400) return;
+  lastSwitchAt = now;
+  ensureAudio();
+  const target = myTeam === "A" ? "B" : "A";
+  if (IS_DEMO) {
+    myTeam = target;
+    const me = players.get(myId); if (me) me.team = target;
+    playerListSig = ""; renderPlayerList(); renderModeUi(); updateHud();
+    return;
   }
-  const sig = rows.map(r => [r.id, r.name, r.ready, r.connected, r.role, r.weapon, r.score].join("|")).join(";");
-  if (sig === playerListSig) return;         // no DOM churn when nothing changed
+  if (send({ type: "switch_team", team: target }))
+    setStatus("Minta pindah ke Tim " + target + "…");
+  else setStatus("Koneksi putus, nggak bisa pindah tim.");
+});
+
+let playerListSig = "";
+function rosterRows() {
+  const rows = [];
+  if (!roomCode) return rows;
+  rows.push({ id: myId, name: playerName(), ready: myReady, connected: true,
+    role: isHost ? "host" : "guest", weapon: currentWeapon, score: myScore, me: true,
+    health: myHealth, team: myTeam, money: myMoney, armor: myArmor,
+    medkits: myMedkits, buy_done: myBuyDone, down: myDown });
+  for (const pl of opponents()) rows.push(Object.assign({}, pl, { me: false }));
+  return rows;
+}
+function renderPlayerList() {
+  const rows = rosterRows();
+  const sig = roomMode + ";" + rows.map(r => [r.id, r.name, r.ready, r.connected, r.role,
+    r.weapon, r.score, r.team, r.money, r.buy_done].join("|")).join(";");
+  if (sig === playerListSig) { renderModeUi(); return; }  // no DOM churn if unchanged
   playerListSig = sig;
   els.playerCount.textContent = roomCode ? "(" + rows.length + "/8)" : "";
+  if (isVs() && roomCode) {                 // two team columns
+    for (const t of ["A", "B"]) {
+      const list = t === "A" ? els.teamAList : els.teamBList;
+      const col = t === "A" ? els.teamColA : els.teamColB;
+      col.classList.toggle("mine", myTeam === t);
+      list.textContent = "";
+      const members = rows.filter(r => r.team === t);
+      if (!members.length) {
+        const d = document.createElement("div"); d.className = "tempty";
+        d.textContent = "Belum ada pemain"; list.appendChild(d);
+      }
+      for (const r of members) {
+        const d = document.createElement("div");
+        d.className = "trow" + (r.me ? " me" : "") + (r.connected === false ? " off" : "");
+        const a = document.createElement("span"); a.className = "pname";
+        a.textContent = displayName(r) + (r.me ? " (kamu)" : "") +
+          (r.role === "host" ? " · HOST" : "");
+        const b = document.createElement("span"); b.className = "pmeta";
+        b.textContent = (r.connected === false ? "offline · " : "") +
+          "$" + (r.money ?? 800) + " · " + (r.ready ? "READY ✓" : "belum ready");
+        d.append(a, b); list.appendChild(d);
+      }
+    }
+    const unassigned = rows.filter(r => !r.team);
+    if (unassigned.length) {                // server has not assigned yet: show in A col note
+      const d = document.createElement("div"); d.className = "tempty";
+      d.textContent = "Nunggu pembagian tim: " + unassigned.map(displayName).join(", ");
+      els.teamAList.appendChild(d);
+    }
+    renderModeUi();
+    return;
+  }
   els.playerList.textContent = "";
   if (!rows.length) {
     const d = document.createElement("div"); d.className = "prow";
     const a = document.createElement("span"); a.className = "pname"; a.textContent = "Belum masuk room";
     const b = document.createElement("span"); b.className = "pmeta"; b.textContent = "maks 8 pemain";
     d.append(a, b); els.playerList.appendChild(d);
+    renderModeUi();
     return;
   }
   for (const r of rows) {
@@ -1026,6 +1317,7 @@ function renderPlayerList() {
       "skor " + (r.score || 0) + " · " + (r.ready ? "READY ✓" : "belum ready");
     d.append(a, b); els.playerList.appendChild(d);
   }
+  renderModeUi();
 }
 function syncReadyButton() {
   els.readyBtn.classList.toggle("on", myReady);
@@ -1048,7 +1340,7 @@ function setCurrentWeapon(w, ammo) {
 }
 function selectWeapon(w) {
   w = validWeapon(w);
-  if (!w || phase === "playing" || phase === "countdown") return;
+  if (!w || isVs() || phase === "playing" || phase === "countdown" || phase === "buy") return;
   selectedWeapon = w;
   setCurrentWeapon(w);
   myAmmo = magSize(); updateAmmoHud();
@@ -1126,7 +1418,8 @@ function connectThen(firstMessage) {
 els.createBtn.addEventListener("click", () => {
   if (connecting || roomCode) return;
   isHost = true;
-  connectThen({ type: "create_room", name: playerName() });
+  pendingMode = selectedMode;
+  connectThen({ type: "create_room", name: playerName(), mode: selectedMode });
 });
 els.joinBtn.addEventListener("click", () => {
   if (connecting || roomCode) return;
@@ -1134,10 +1427,44 @@ els.joinBtn.addEventListener("click", () => {
   els.roomCodeInput.value = code;
   if (code.length !== 4) { setStatus("Isi kode room 4 karakter (huruf/angka) dari host dulu."); return; }
   isHost = false;
+  pendingMode = null;                        // joiner: mode comes from the room
   connectThen({ type: "join_room", room: code, name: playerName() });
 });
 els.disconnectBtn.addEventListener("click", disconnect);
 els.endLeaveBtn.addEventListener("click", disconnect);
+// Download distribution (lobby only): copy the public download link so a friend
+// can grab the APK. Clipboard API first, textarea copy as fallback, then a
+// prompt the user can copy from manually. Feedback swaps the button label
+// briefly instead of overwriting the lobby status line.
+const DOWNLOAD_URL = "https://ar-battle-server.adamalk4.workers.dev/download";
+let shareResetTimer = null;
+function showShareFeedback() {
+  els.shareBtn.textContent = "✅ Link download disalin!";
+  clearTimeout(shareResetTimer);
+  shareResetTimer = setTimeout(() => { els.shareBtn.textContent = "📲 Ajak Teman"; }, 2500);
+}
+els.shareBtn.addEventListener("click", async () => {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(DOWNLOAD_URL);
+      showShareFeedback();
+      return;
+    }
+  } catch (_) { /* fall through to the textarea fallback */ }
+  let copied = false;
+  const ta = document.createElement("textarea");
+  ta.value = DOWNLOAD_URL;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed"; ta.style.top = "0"; ta.style.left = "0"; ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  try {
+    ta.focus(); ta.select(); ta.setSelectionRange(0, DOWNLOAD_URL.length);
+    copied = document.execCommand("copy");
+  } catch (_) { copied = false; }
+  ta.remove();
+  if (copied) { showShareFeedback(); return; }
+  window.prompt("Salin link download ini buat temanmu:", DOWNLOAD_URL);
+});
 function disconnect() {
   if (IS_DEMO) { location.href = location.pathname; return; }  // exit demo cleanly
   const sock = ws; ws = null;
@@ -1160,6 +1487,16 @@ function clearCountdown() {
 }
 function resetRoomState(showPanel) {
   roomCode = null; myId = null; players.clear(); playerListSig = "";
+  roomMode = "ffa"; pendingMode = null; myTeam = null;
+  myMoney = 800; myArmor = 0; myMedkits = 0; myBuyDone = false; myDown = false;
+  teamScore = { A: 0, B: 0 }; buyTimeLeftMs = 0; buyEndsAt = 0; roundOver = false;
+  stopBuyTick();
+  els.buyPanel.style.display = "none";
+  els.deadBanner.style.display = "none";
+  els.roundBanner.style.display = "none";
+  els.friendlyMark.style.display = "none";
+  els.killFeed.textContent = ""; els.killFeed.style.display = "none";
+  buySig = ""; teamStatusSig = "";
   spawnPosition = null; lootItems = []; lootTarget = null;
   currentWeapon = selectedWeapon;
   myReady = false; arenaSynced = false; syncSent = false;
@@ -1171,7 +1508,7 @@ function resetRoomState(showPanel) {
   clearTimeout(fireCooldownTimer); clearTimeout(reloadAnimTimer);
   clearTimeout(showHitmark._t); clearTimeout(showDamageFeedback._t); clearTimeout(showDamageFeedback._d);
   els.viewmodel.classList.remove("reloading", "recoil");
-  els.cross.classList.remove("on-target", "on-loot");
+  els.cross.classList.remove("on-target", "on-loot", "on-teammate");
   els.flash.style.opacity = 0; els.hitmark.style.opacity = 0; els.dmgDir.style.opacity = 0;
   els.pickupBtn.style.display = "none";
   els.roomBig.style.display = "none";
@@ -1205,6 +1542,14 @@ els.startBtn.addEventListener("click", () => {
   if (!socketOpen() || !roomCode || !isHost || phase !== "lobby") return;
   if (players.size < 2 && opponents().length < 1) {
     setStatus("Butuh minimal 2 pemain buat start. Tunggu yang lain join dulu."); return;
+  }
+  if (isVs()) {
+    const rows = rosterRows();
+    if (rows.every(r => r.team) &&
+        (!rows.some(r => r.team === "A") || !rows.some(r => r.team === "B"))) {
+      setStatus("Mode VS butuh minimal 1 pemain di tiap tim. Ada yang pindah tim dulu ya.");
+      return;
+    }
   }
   const now = Date.now();
   if (now - lastStartAt < 2000) return;      // double-tap guard
@@ -1257,7 +1602,7 @@ function startReloadAnim() {
   reloadAnimTimer = setTimeout(() => els.viewmodel.classList.remove("reloading"), reloadMs() + 60);
 }
 function requestReload() {
-  if (phase !== "playing" || myReloading || myAmmo >= magSize()) return false;
+  if (phase !== "playing" || roundOver || iAmDeadVs() || myReloading || myAmmo >= magSize()) return false;
   if (!IS_DEMO && !socketOpen()) return false;
   myReloading = true;               // optimistic; server state confirms
   reloadStartedAt = Date.now();
@@ -1279,7 +1624,7 @@ function dryClick() {
   if (navigator.vibrate) navigator.vibrate(15);
 }
 els.fire.addEventListener("click", () => {
-  if (phase !== "playing") return;
+  if (phase !== "playing" || roundOver || iAmDeadVs()) return;  // buy/dead: no fire
   ensureAudio();
   if (myReloading) { dryClick(); return; }
   if (myAmmo <= 0) { dryClick(); requestReload(); return; }
@@ -1300,7 +1645,7 @@ els.fire.addEventListener("click", () => {
   els.fire.disabled = true;
   clearTimeout(fireCooldownTimer);
   fireCooldownTimer = setTimeout(() => {
-    els.fire.disabled = phase !== "playing" || myReloading;
+    els.fire.disabled = phase !== "playing" || roundOver || iAmDeadVs() || myReloading;
   }, cooldownMs());
   if (navigator.vibrate) navigator.vibrate(currentWeapon === "sniper" ? 55 : 25);
 });
@@ -1343,6 +1688,167 @@ els.pickupBtn.addEventListener("click", () => {
   els.pickupBtn.disabled = true;             // render loop re-enables after throttle
 });
 
+// ---------------------------------------------------------------- Mode VS: buy phase
+const shopBtns = [...els.shopGrid.querySelectorAll(".shopBtn")];
+let buySig = "", teamStatusSig = "";
+function setBuyFeedback(text, ok) {
+  els.buyFeedback.textContent = text || "";
+  els.buyFeedback.className = text ? (ok ? "ok" : "err") : "";
+}
+function shopBlockReason(item) {           // null = can buy
+  if (myBuyDone) return "Udah SIAP";
+  if (myMoney < SHOP[item]) return "Uang kurang";
+  if ((item === "smg" || item === "sniper") && currentWeapon === item) return "Sudah punya";
+  if (item === "medkit" && myMedkits >= MEDKIT_MAX) return "Medkit penuh (3)";
+  if (item === "armor" && myArmor >= ARMOR_MAX) return "Armor penuh";
+  if (item === "ammo" && myAmmo >= magSize()) return "Ammo penuh";
+  return null;
+}
+const SHOP_DESC = { smg: "cepat · mag 30", sniper: "55 dmg · scope",
+  medkit: "+50 HP · maks 3", armor: "+50 armor", ammo: "isi magazine" };
+const SHOP_LABEL = { smg: "SMG", sniper: "SNIPER", medkit: "MEDKIT", armor: "ARMOR", ammo: "AMMO" };
+function renderBuyPanel() {
+  if (phase !== "buy" || !isVs()) { els.buyPanel.style.display = "none"; return; }
+  els.buyPanel.style.display = "block";
+  const secs = Math.max(0, Math.ceil((buyEndsAt - Date.now()) / 1000));
+  if (els.buyCountdown.textContent !== String(secs))
+    els.buyCountdown.textContent = secs;
+  els.buyCountdown.classList.toggle("urgent", secs <= 5);
+  const rows = rosterRows();
+  const sig = [round, teamScore.A, teamScore.B, myMoney, currentWeapon, myArmor,
+    myMedkits, myAmmo, magSize(), myBuyDone,
+    rows.map(r => r.id + ":" + r.name + ":" + r.team + ":" + r.buy_done).join(",")].join("|");
+  if (sig === buySig) return;               // countdown text above still ticks
+  buySig = sig;
+  els.buyTitle.textContent = "RONDE " + round + " — BELI SENJATA";
+  els.buyScore.textContent = teamScoreText();
+  els.buyMoney.textContent = "💰 $" + myMoney;
+  els.buyCurrent.textContent = "Punya kamu: " + WEAPONS[currentWeapon].label +
+    " (" + myAmmo + "/" + magSize() + ") · 🛡 armor " + myArmor + "/" + ARMOR_MAX +
+    " · ✚ medkit " + myMedkits + "/" + MEDKIT_MAX +
+    (myTeam ? " · Tim " + myTeam : "");
+  for (const btn of shopBtns) {
+    const item = btn.dataset.item;
+    const block = shopBlockReason(item);
+    btn.disabled = !!block;
+    btn.querySelector(".desc").textContent = block || SHOP_DESC[item];
+  }
+  els.buyRoster.textContent = "";
+  for (const r of rows) {
+    const chip = document.createElement("span");
+    chip.className = (r.buy_done ? "done " : "") + (r.team ? "t" + r.team : "");
+    chip.textContent = displayName(r) + (r.me ? " (kamu)" : "") +
+      (r.buy_done ? " ✓ SIAP" : " …");
+    els.buyRoster.appendChild(chip);
+  }
+  els.buyDoneBtn.disabled = myBuyDone;
+  els.buyDoneBtn.textContent = myBuyDone ? "MENUNGGU PEMAIN LAIN…" : "SIAP ▶";
+}
+function startBuyTick() {
+  stopBuyTick();
+  buyTickTimer = setInterval(() => { renderBuyPanel(); updateHud(); }, 200);
+}
+function stopBuyTick() { if (buyTickTimer) clearInterval(buyTickTimer); buyTickTimer = null; }
+function enterBuyPhase(endsInMs) {
+  clearCountdown();
+  phase = "buy"; roundOver = false;
+  myDown = false;
+  buyTimeLeftMs = clampNum(endsInMs, 0, 60000, 15000);
+  buyEndsAt = Date.now() + buyTimeLeftMs;
+  els.panel.style.display = "none";
+  els.endbox.style.display = "none";
+  els.deadBanner.style.display = "none";
+  setBuyFeedback("Beli senjata pakai uangmu, terus tap SIAP. Ronde mulai kalau semua siap / waktu habis.", true);
+  buySig = "";
+  startBuyTick();
+  renderBuyPanel(); updateButtons(); updateHud();
+}
+function exitBuyPhase() {
+  stopBuyTick();
+  els.buyPanel.style.display = "none";
+  buySig = "";
+}
+shopBtns.forEach(btn => btn.addEventListener("click", () => {
+  const item = btn.dataset.item;
+  if (phase !== "buy" || !isVs() || shopBlockReason(item)) return;
+  const now = Date.now();
+  if (now - (lastBuyAt[item] || 0) < 300) return;
+  lastBuyAt[item] = now;
+  ensureAudio();
+  if (IS_DEMO) {                             // local demo purchase
+    myMoney -= SHOP[item];
+    if (item === "smg" || item === "sniper") setCurrentWeapon(item);
+    if (item === "medkit") myMedkits++;
+    if (item === "armor") myArmor = ARMOR_MAX;
+    if (item === "ammo") myAmmo = magSize();
+    sfx.pickup();
+    setBuyFeedback("Berhasil beli " + SHOP_LABEL[item] + "! Sisa $" + myMoney + " (demo)", true);
+    buySig = ""; renderBuyPanel(); updateHud();
+    return;
+  }
+  if (!send({ type: "buy", item }))
+    setBuyFeedback("Koneksi putus, pembelian nggak kekirim.", false);
+}));
+els.buyDoneBtn.addEventListener("click", () => {
+  if (phase !== "buy" || myBuyDone) return;
+  ensureAudio(); sfx.select();
+  if (!IS_DEMO && !send({ type: "buy_done" })) {
+    setBuyFeedback("Koneksi putus, SIAP nggak kekirim.", false); return;
+  }
+  myBuyDone = true;
+  const me = players.get(myId); if (me) me.buy_done = true;
+  setBuyFeedback("Siap! Nunggu pemain lain…", true);
+  buySig = ""; renderBuyPanel(); updateButtons();
+});
+const BUY_FAIL = { not_enough_money: "Uang nggak cukup", insufficient_funds: "Uang nggak cukup",
+  already_owned: "Senjata itu udah kamu punya", armor_full: "Armor udah penuh",
+  medkit_full: "Medkit udah penuh (maks 3)", ammo_full: "Ammo udah penuh",
+  not_buy_phase: "Fase beli udah selesai", buy_phase_over: "Fase beli udah selesai",
+  invalid_item: "Item nggak dikenal", unknown_item: "Item nggak dikenal" };
+const MEDKIT_FAIL = { no_medkits: "Medkit habis", no_medkit: "Medkit habis",
+  hp_full: "HP udah penuh", full_hp: "HP udah penuh", dead: "Kamu lagi gugur",
+  not_playing: "Belum bisa heal sekarang" };
+els.healBtn.addEventListener("click", () => {
+  if (!isVs() || phase !== "playing" || roundOver || iAmDeadVs() || myMedkits <= 0) return;
+  const now = Date.now();
+  if (now - lastHealAt < 600) return;
+  lastHealAt = now;
+  ensureAudio();
+  if (IS_DEMO) {
+    myMedkits--; setMyHealth(Math.min(config.max_health, myHealth + 50));
+    sfx.pickup(); showHitmark("✚ +50 HP (demo)", "#7CFC9B", "big", 800);
+    updateHud(); return;
+  }
+  if (!send({ type: "use_medkit" }))
+    showHitmark("Koneksi putus", "#ff8a9b", "small", 600);
+});
+function showFriendlyMark() {
+  els.friendlyMark.style.display = "block";
+  clearTimeout(showFriendlyMark._t);
+  showFriendlyMark._t = setTimeout(() => els.friendlyMark.style.display = "none", 900);
+}
+function addKillFeed(shooterName, targetName) {
+  if (!isVs()) return;
+  const d = document.createElement("div");
+  d.textContent = "💀 " + shooterName + " ➜ " + targetName;
+  els.killFeed.appendChild(d);
+  while (els.killFeed.children.length > 4) els.killFeed.firstChild.remove();
+  els.killFeed.style.display = "flex";
+  setTimeout(() => {
+    d.remove();
+    if (!els.killFeed.children.length) els.killFeed.style.display = "none";
+  }, 4000);
+}
+let roundBannerTimer = null;
+function showRoundBanner(title, sub, color) {
+  els.roundBannerTitle.textContent = title;
+  els.roundBannerTitle.style.color = color || "#fff";
+  els.roundBannerSub.textContent = sub;
+  els.roundBanner.style.display = "flex";
+  clearTimeout(roundBannerTimer);
+  roundBannerTimer = setTimeout(() => els.roundBanner.style.display = "none", 2400);
+}
+
 // ---------------------------------------------------------------- server messages
 function enterRoom(m) {
   const room = cleanText(m.room ?? m.room_code, "", 16);
@@ -1352,6 +1858,10 @@ function enterRoom(m) {
     return false;
   }
   roomCode = room; myId = pid;
+  roomMode = validMode(m.mode) || pendingMode || "ffa";
+  pendingMode = null;
+  applyTeamScore(m.team_score);
+  if (m.round !== undefined) round = Math.round(clampNum(m.round, 1, 999, round));
   mergeConfig(m.config);
   const list = Array.isArray(m.players) ? m.players : [];
   list.forEach(notePlayer);
@@ -1367,8 +1877,14 @@ function enterRoom(m) {
   if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
   els.roomCodeBig.textContent = roomCode;
   els.roomBig.style.display = "block";
-  currentWeapon = selectedWeapon; myAmmo = magSize(); syncWeaponUi();
-  if (selectedWeapon !== "pistol") send({ type: "select_weapon", weapon: selectedWeapon });
+  if (isVs()) {                              // VS starts pistol-only, buy replaces loadout
+    const self = players.get(myId);
+    currentWeapon = validWeapon(self && self.weapon) || "pistol";
+  } else {
+    currentWeapon = selectedWeapon;
+    if (selectedWeapon !== "pistol") send({ type: "select_weapon", weapon: selectedWeapon });
+  }
+  myAmmo = magSize(); syncWeaponUi();
   startPose();
   return true;
 }
@@ -1383,20 +1899,26 @@ function handle(m) {
     case "room_created":
       isHost = true;
       if (enterRoom(m))
-        setStatus("Room " + roomCode + " kebuat. Kasih kodenya ke pemain lain (maks 8), suruh JOIN. Nunggu pemain…");
+        setStatus("Room " + roomCode + " (" + (isVs() ? "VS" : "FFA") +
+          ") kebuat. Kasih kodenya ke pemain lain (maks 8), suruh JOIN." +
+          (isVs() ? " Atur tim pakai tombol Pindah Tim." : "") + " Nunggu pemain…");
       break;
     case "joined": {
       if (typeof m.role === "string") isHost = m.role === "host";
       if (enterRoom(m)) {
         const others = opponents().map(displayName).join(", ");
-        setStatus("Masuk room " + roomCode + (others ? " bareng " + others : "") +
-          ". Semua nunjuk titik yang sama, tap SYNC ARENA, READY, host START.");
+        setStatus("Masuk room " + roomCode + " (" + (isVs() ? "VS" : "FFA") + ")" +
+          (others ? " bareng " + others : "") +
+          (isVs() && myTeam ? ". Kamu di Tim " + myTeam + "." : ".") +
+          " Semua nunjuk titik yang sama, tap SYNC ARENA, READY, host START.");
       }
       break;
     }
     case "player_joined": {
       const pl = notePlayer({ id: m.player_id ?? m.id, name: m.name, connected: true,
-        health: config.max_health, score: 0, role: m.role, weapon: m.weapon,
+        health: m.health ?? config.max_health, score: m.score ?? 0, role: m.role,
+        weapon: m.weapon, team: m.team, money: m.money, armor: m.armor,
+        medkits: m.medkits, buy_done: m.buy_done, ready: m.ready,
         pos: m.pos ?? m.position ?? m.spawn_position });
       if (pl) setStatus(displayName(pl) + " masuk room! (" + players.size + "/8) SYNC ARENA + READY ya.");
       break;
@@ -1408,15 +1930,15 @@ function handle(m) {
       if (m.new_host_id !== undefined && m.new_host_id === myId) isHost = true;
       if (m.host_id !== undefined && m.host_id === myId) isHost = true;
       const name = pl ? displayName(pl) : "Seorang pemain";
-      if ((phase === "playing" || phase === "countdown") && opponents().length === 0) {
+      if ((phase === "playing" || phase === "countdown" || phase === "buy") && opponents().length === 0) {
         clearCountdown();
         phase = "ended";
         els.endTitle.textContent = "Lawan keluar";
         els.endDetail.textContent = name + " keluar, match selesai. Skor kamu " + myScore + ".";
         els.rematchBtn.disabled = true;
         els.endbox.style.display = "block";
-      } else if (phase === "playing" || phase === "countdown") {
-        showHitmark(name + " keluar — match lanjut (" + opponents().length + " lawan tersisa)",
+      } else if (phase === "playing" || phase === "countdown" || phase === "buy") {
+        showHitmark(name + " keluar — match lanjut (" + opponents().length + " pemain tersisa)",
           "rgba(255,255,255,.85)", "small", 1200);
       } else {
         setStatus(name + " keluar dari room. (" + players.size + "/8 pemain)");
@@ -1439,11 +1961,18 @@ function handle(m) {
     case "arena_sync": applyArenaSync(m); break;
     case "match_start": {
       mergeConfig(m.config);
+      applyMode(m.mode);
+      applyTeamScore(m.team_score);
+      exitBuyPhase(); roundOver = false;
       if (Array.isArray(m.players)) m.players.forEach(notePlayer);
       applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
       if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
-      round = Math.round(clampNum(m.round, 1, 999, round + 1));
-      currentWeapon = validWeapon(m.weapon) || selectedWeapon;
+      if (isVs()) lootItems = [];            // no ground loot in VS
+      round = Math.round(clampNum(m.round, 1, 999, isVs() ? 1 : round + 1));
+      if (isVs() && round <= 1 && m.team_score === undefined) teamScore = { A: 0, B: 0 };
+      myBuyDone = false; myDown = false;
+      currentWeapon = validWeapon(m.weapon) ||
+        (isVs() ? (validWeapon((players.get(myId) || {}).weapon) || "pistol") : selectedWeapon);
       myAmmo = magSize(); myReloading = false; reloadAnimUntil = 0;
       myHealth = config.max_health; prevMyHealth = myHealth;
       for (const pl of players.values()) { pl.health = config.max_health; pl.down = false; }
@@ -1469,8 +1998,15 @@ function handle(m) {
       break;
     }
     case "state": {
+      applyMode(m.mode);
+      applyTeamScore(m.team_score);
+      if (m.round !== undefined) round = Math.round(clampNum(m.round, 1, 999, round));
       if (m.time_left_ms !== undefined)
         timeLeftMs = clampNum(m.time_left_ms, 0, 3600000, timeLeftMs);
+      if (m.buy_time_left_ms !== undefined) {
+        buyTimeLeftMs = clampNum(m.buy_time_left_ms, 0, 60000, buyTimeLeftMs);
+        if (phase === "buy") buyEndsAt = Date.now() + buyTimeLeftMs;  // resync countdown
+      }
       if (Array.isArray(m.players)) m.players.forEach(p => {
         const pl = notePlayer(p);
         if (!pl || pl.id !== myId) return;
@@ -1491,6 +2027,85 @@ function handle(m) {
           applySpawn(sp);
       });
       if ("loot" in m) lootItems = sanitizeLoot(m.loot);
+      if (isVs()) lootItems = [];
+      // Server phase drives buy <-> playing transitions (buy_phase msg also does).
+      if (m.phase === "buy" && phase !== "buy" && phase !== "ended") {
+        myBuyDone = !!((players.get(myId) || {}).buy_done);
+        enterBuyPhase(m.buy_time_left_ms ?? buyTimeLeftMs ?? 15000);
+      } else if (m.phase === "playing" && phase === "buy") {
+        exitBuyPhase(); phase = "playing"; roundOver = false;
+      }
+      if (phase === "buy") renderBuyPanel();
+      break;
+    }
+    case "buy_phase": {
+      applyMode(m.mode);
+      applyTeamScore(m.team_score);
+      if (m.round !== undefined) round = Math.round(clampNum(m.round, 1, 999, round));
+      if (Array.isArray(m.players)) m.players.forEach(notePlayer);
+      myBuyDone = !!((players.get(myId) || {}).buy_done);
+      enterBuyPhase(m.ends_in_ms ?? m.buy_time_left_ms ?? 15000);
+      break;
+    }
+    case "buy_result": {
+      if (m.money !== undefined) myMoney = Math.round(clampNum(m.money, 0, 999999, myMoney));
+      if (m.armor !== undefined) myArmor = Math.round(clampNum(m.armor, 0, ARMOR_MAX, myArmor));
+      if (m.medkits !== undefined) myMedkits = Math.round(clampNum(m.medkits, 0, MEDKIT_MAX, myMedkits));
+      const bw = validWeapon(m.weapon);
+      if (bw) setCurrentWeapon(bw, m.ammo);
+      else if (typeof m.ammo === "number" && Number.isFinite(m.ammo))
+        myAmmo = clamp(Math.round(m.ammo), 0, magSize());
+      const meB = players.get(myId);
+      if (meB) { meB.money = myMoney; meB.armor = myArmor; meB.medkits = myMedkits; }
+      const item = typeof m.item === "string" ? m.item : "";
+      if (m.ok) {
+        sfx.pickup();
+        if (navigator.vibrate) navigator.vibrate(30);
+        setBuyFeedback("Berhasil beli " + (SHOP_LABEL[item] || "item") +
+          "! Sisa uang $" + myMoney, true);
+      } else {
+        const reason = cleanText(m.reason, "", 64);
+        setBuyFeedback("Gagal beli" + (SHOP_LABEL[item] ? " " + SHOP_LABEL[item] : "") +
+          ": " + (BUY_FAIL[reason] || reason || "ditolak server"), false);
+      }
+      buySig = ""; renderBuyPanel(); updateAmmoHud();
+      break;
+    }
+    case "medkit_result": {
+      if (m.medkits !== undefined) myMedkits = Math.round(clampNum(m.medkits, 0, MEDKIT_MAX, myMedkits));
+      if (m.ok) {
+        if (typeof m.hp === "number") setMyHealth(m.hp);
+        sfx.pickup();
+        showHitmark("✚ Medkit kepakai, HP " + Math.round(myHealth), "#7CFC9B", "big", 900);
+      } else {
+        const reason = cleanText(m.reason, "", 64);
+        showHitmark(MEDKIT_FAIL[reason] || reason || "Nggak bisa heal", "#ff8a9b", "small", 800);
+      }
+      break;
+    }
+    case "round_end": {
+      applyTeamScore(m.team_score);
+      if (m.round !== undefined) round = Math.round(clampNum(m.round, 1, 999, round));
+      roundOver = true;                      // no firing until next buy/round
+      myBuyDone = false;
+      els.deadBanner.style.display = "none";
+      const wt = validTeam(m.winner_team);
+      const reasonMap = { team_eliminated: "Tim lawan habis", eliminated: "Tim lawan habis",
+        time_up: "Waktu habis", timeout: "Waktu habis", draw: "Dua tim sama kuat" };
+      const sub = "Skor " + teamScoreText() + " · Ronde " + round + " selesai" +
+        (reasonMap[m.reason] ? " · " + reasonMap[m.reason] : "");
+      if (wt) showRoundBanner("TIM " + wt + " MENANG RONDE!" +
+        (myTeam === wt ? " 🎉" : ""), sub, wt === "A" ? "#5cc8ff" : "#ff8a9b");
+      else showRoundBanner("SERI 🤝", sub, "#ffd166");
+      if (wt && myTeam === wt) sfx.kill();
+      break;
+    }
+    case "team_switched":
+    case "player_updated": {                 // tolerant: roster may also arrive via state
+      if (Array.isArray(m.players)) m.players.forEach(notePlayer);
+      else notePlayer({ id: m.player_id ?? m.id, name: m.name, team: m.team,
+        money: m.money, armor: m.armor, medkits: m.medkits, buy_done: m.buy_done,
+        ready: m.ready, role: m.role, weapon: m.weapon });
       break;
     }
     case "hit_confirmed": {
@@ -1499,20 +2114,40 @@ function handle(m) {
       const target = players.get(m.target);
       if (target && typeof m.target_health === "number")
         target.health = clampNum(m.target_health, 0, config.max_health, target.health);
+      if (target && typeof m.target_armor === "number")
+        target.armor = Math.round(clampNum(m.target_armor, 0, ARMOR_MAX, target.armor));
+      const armorDmg = clampNum(m.armor_damage, 0, 2000, 0);
+      const hpDmg = m.hp_damage !== undefined ? clampNum(m.hp_damage, 0, 2000, dmg) : dmg;
+      const killed = typeof m.target_health === "number" && m.target_health <= 0;
+      if (killed && isVs()) {
+        const shooterPl = players.get(m.shooter);
+        addKillFeed(m.shooter === myId ? "Kamu" : (shooterPl ? displayName(shooterPl) : "Seseorang"),
+          m.target === myId ? "Kamu" : (target ? displayName(target) : "Seseorang"));
+      }
       if (m.shooter === myId) {
-        const kill = typeof m.target_health === "number" && m.target_health <= 0;
-        showHitFeedback(dmg, !!m.headshot, kill);
+        showHitFeedback(dmg, !!m.headshot, killed);
+        if (armorDmg > 0)
+          showHitmark("🛡 Armor lawan -" + Math.round(armorDmg) +
+            " · HP -" + Math.round(hpDmg), "#9be7ff", "small", 700);
+        if (killed && isVs())
+          showHitmark("Kill! +$300", "#ffd166", "big", 1000);
       } else if (m.target === myId) {
         const shooter = players.get(m.shooter) || null;
+        if (typeof m.target_armor === "number")
+          myArmor = Math.round(clampNum(m.target_armor, 0, ARMOR_MAX, myArmor));
+        else if (armorDmg > 0) myArmor = Math.max(0, myArmor - Math.round(armorDmg));
         if (typeof m.target_health === "number") setMyHealth(m.target_health, shooter);
-        else setMyHealth(myHealth - dmg, shooter);
-        showHitmark("Kena! -" + Math.round(dmg) + (m.headshot ? " HEADSHOT" : ""), "#ff8a9b", "big", 800);
+        else setMyHealth(myHealth - hpDmg, shooter);
+        showHitmark("Kena! -" + Math.round(hpDmg) +
+          (armorDmg > 0 ? " (armor nahan " + Math.round(armorDmg) + ")" : "") +
+          (m.headshot ? " HEADSHOT" : ""), "#ff8a9b", "big", 800);
         if (navigator.vibrate) navigator.vibrate(90);
       }
       break;
     }
     case "hit_rejected": {
       const reason = cleanText(m.reason, "", 64);
+      if (reason === "friendly_fire") { showFriendlyMark(); break; }  // no hitmarker
       if (reason === "empty") {
         myAmmo = 0; updateAmmoHud(); dryClick(); requestReload(); break;
       }
@@ -1521,8 +2156,10 @@ function handle(m) {
         myReloading = true; updateAmmoHud(); updateButtons(); break;
       }
       const reasons = { miss: "meleset", cooldown: "sabar, cooldown…",
-        match_not_live: "Match belum mulai", shooter_down: "Kamu lagi down, nunggu respawn",
-        target_down: "Lawan lagi down", no_opponent: "Nggak ada lawan" };
+        match_not_live: "Match belum mulai",
+        shooter_down: isVs() ? "Kamu gugur, tunggu ronde berikutnya" : "Kamu lagi down, nunggu respawn",
+        target_down: "Lawan lagi down", no_opponent: "Nggak ada lawan",
+        buy_phase: "Lagi fase beli, belum bisa nembak", round_over: "Ronde udah selesai" };
       showHitmark(reasons[reason] || reason || "ditolak", "rgba(255,255,255,.75)", "small", 420);
       break;
     }
@@ -1553,6 +2190,10 @@ function handle(m) {
     }
     case "match_end": {
       clearCountdown();
+      exitBuyPhase(); roundOver = false;
+      els.deadBanner.style.display = "none";
+      applyMode(m.mode);
+      applyTeamScore(m.team_score);
       phase = "ended";
       const scores = (m.scores && typeof m.scores === "object") ? m.scores : {};
       for (const id in scores) {
@@ -1562,17 +2203,32 @@ function handle(m) {
       if (scores[myId] !== undefined) myScore = Math.round(clampNum(scores[myId], -999, 9999, myScore));
       const winner = m.winner_id !== null && m.winner_id !== undefined
         ? (players.get(m.winner_id) || null) : null;
-      els.endTitle.textContent = !m.winner_id ? "Seri! 🤝" :
-        m.winner_id === myId ? "Kamu menang! 🏆" :
-        (winner ? displayName(winner) : "Lawan") + " menang";
-      const lines = [...players.values()]
-        .map(pl => ({ name: pl.id === myId ? "Kamu" : displayName(pl),
-                      score: pl.id === myId ? myScore : (pl.score || 0) }))
-        .sort((a, b) => b.score - a.score)
-        .map(r => r.name + " " + r.score).join(" · ");
-      els.endDetail.textContent = (lines || ("Skor kamu " + myScore)) +
-        (m.reason === "opponent_left" ? " (lawan keluar)" :
-         m.reason === "time_up" ? " (waktu habis)" : "");
+      const winnerTeam = validTeam(m.winner_team);
+      if (isVs()) {
+        els.endTitle.textContent = !winnerTeam ? "Seri! 🤝" :
+          myTeam === winnerTeam ? "Tim kamu menang! 🏆" :
+          "TIM " + winnerTeam + " MENANG";
+        els.endTitle.style.color = winnerTeam === "A" ? "#5cc8ff" :
+          winnerTeam === "B" ? "#ff8a9b" : "";
+        els.endDetail.textContent = "Skor akhir " + teamScoreText() +
+          (winnerTeam ? " · Tim " + winnerTeam + " duluan 4 ronde" : "") +
+          (m.reason === "opponent_left" ? " (lawan keluar)" :
+           m.reason === "time_up" ? " (waktu habis)" : "") +
+          ". Rematch: tim tetap, uang balik ke $800.";
+      } else {
+        els.endTitle.style.color = "";
+        els.endTitle.textContent = !m.winner_id ? "Seri! 🤝" :
+          m.winner_id === myId ? "Kamu menang! 🏆" :
+          (winner ? displayName(winner) : "Lawan") + " menang";
+        const lines = [...players.values()]
+          .map(pl => ({ name: pl.id === myId ? "Kamu" : displayName(pl),
+                        score: pl.id === myId ? myScore : (pl.score || 0) }))
+          .sort((a, b) => b.score - a.score)
+          .map(r => r.name + " " + r.score).join(" · ");
+        els.endDetail.textContent = (lines || ("Skor kamu " + myScore)) +
+          (m.reason === "opponent_left" ? " (lawan keluar)" :
+           m.reason === "time_up" ? " (waktu habis)" : "");
+      }
       els.rematchBtn.disabled = opponents().length < 1 || m.reason === "opponent_left";
       els.endbox.style.display = "block";
       break;
@@ -1580,9 +2236,21 @@ function handle(m) {
     case "rematch_state":
       if (m.reset) {
         clearCountdown();
+        exitBuyPhase(); roundOver = false;
+        els.deadBanner.style.display = "none";
+        els.killFeed.textContent = ""; els.killFeed.style.display = "none";
+        applyMode(m.mode);
         phase = "lobby"; arenaSynced = false; syncSent = false; myReady = false;
         lootItems = []; lootTarget = null;
-        currentWeapon = selectedWeapon; myAmmo = magSize(); myReloading = false;
+        if (isVs()) {                        // teams stay; server resets money
+          teamScore = { A: 0, B: 0 }; round = 1;
+          myMoney = 800; myArmor = 0; myMedkits = 0; myBuyDone = false; myDown = false;
+          currentWeapon = "pistol";
+          for (const pl of players.values()) {
+            pl.money = 800; pl.armor = 0; pl.medkits = 0; pl.buy_done = false;
+          }
+        } else currentWeapon = selectedWeapon;
+        myAmmo = magSize(); myReloading = false;
         myHealth = config.max_health; prevMyHealth = myHealth;
         applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
         if (!spawnPosition) tf = { yaw: 0, t: [0,0,0] };
@@ -1590,7 +2258,9 @@ function handle(m) {
         syncReadyButton(); syncWeaponUi();
         els.endbox.style.display = "none";
         els.panel.style.display = "block";
-        setStatus("Rematch! Pilih senjata, SYNC ARENA, READY semua, host START.");
+        setStatus(isVs()
+          ? "Rematch VS! Tim tetap, uang balik $800. SYNC ARENA, READY semua, host START."
+          : "Rematch! Pilih senjata, SYNC ARENA, READY semua, host START.");
       } else {
         const votes = (m.votes && typeof m.votes === "object") ? Object.keys(m.votes).length : 0;
         setStatus("Vote rematch: " + votes + " pemain. Nunggu yang lain…");
@@ -1677,7 +2347,8 @@ function syncWeaponUi() {
 }
 function updateButtons() {
   const inRoom = !!roomCode;
-  const inGame = phase === "playing" || phase === "countdown";
+  const inGame = phase === "playing" || phase === "countdown" || phase === "buy";
+  const canShoot = phase === "playing" && !roundOver && !iAmDeadVs();
   els.createBtn.disabled = inRoom || connecting || IS_DEMO;
   els.joinBtn.disabled = inRoom || connecting || IS_DEMO;
   loadoutChips.forEach(c => c.disabled = inGame || connecting);
@@ -1688,18 +2359,24 @@ function updateButtons() {
   els.startBtn.textContent = inRoom && !isHost ? "START (HOST)" : "START MATCH";
   els.disconnectBtn.disabled = !inRoom && !connected && !connecting;
   els.hud.style.display = inGame ? "block" : "none";
-  els.cross.style.display = inGame ? "block" : "none";
-  els.fire.style.display = inGame ? "block" : "none";
-  els.fire.disabled = phase !== "playing" || myReloading;
+  els.cross.style.display = (inGame && phase !== "buy") ? "block" : "none";
+  els.fire.style.display = (inGame && phase !== "buy") ? "block" : "none";
+  els.fire.disabled = !canShoot || myReloading;
   els.fire.classList.toggle("reloading", myReloading);
-  els.reloadBtn.style.display = inGame ? "block" : "none";
+  els.reloadBtn.style.display = (inGame && phase !== "buy") ? "block" : "none";
   els.ammoBox.style.display = inGame ? "block" : "none";
-  els.miniLoadout.style.display = inGame ? "flex" : "none";
-  if (phase !== "playing") els.pickupBtn.style.display = "none";
+  els.miniLoadout.style.display = (inGame && !isVs()) ? "flex" : "none";
+  if (phase !== "playing" || isVs()) els.pickupBtn.style.display = "none";
+  els.deadBanner.style.display =
+    (isVs() && phase === "playing" && !roundOver && iAmDeadVs()) ? "block" : "none";
+  if (phase === "buy") renderBuyPanel();
+  else els.buyPanel.style.display = "none";
   els.viewmodel.classList.toggle("ingame", inGame);
   els.menuBtn.style.display = inGame ? "block" : "none";
+  els.shareRow.style.display = inGame ? "none" : "flex";  // lobby only, even if menu opens mid-match
   els.demoBadge.style.display = IS_DEMO ? "block" : "none";
   if (!inGame && phase !== "ended") els.panel.style.display = "block";
+  renderModeUi();
   syncWeaponUi();
   syncWakeLock();
 }
@@ -1709,18 +2386,26 @@ function fmtTime(ms) {
 }
 let hudSig = "";
 function updateHud() {
-  const near = nearestOpponent() || opponents()[0] || null;
-  const others = Math.max(0, opponents().length - (near ? 1 : 0));
+  const near = nearestOpponent() || enemies()[0] || null;
+  const others = Math.max(0, enemies().length - (near ? 1 : 0));
   const scores = [...players.values()]
     .map(pl => ({ name: pl.id === myId ? "Kamu" : displayName(pl).slice(0, 8),
                   score: pl.id === myId ? myScore : (pl.score || 0) }))
     .sort((a, b) => b.score - a.score)
     .map(r => r.name + " " + r.score).join(" · ");
-  const myNm = cleanText(els.nameInput.value, "Adek", 24) || "Adek";
+  const myNm = (cleanText(els.nameInput.value, "Adek", 24) || "Adek") +
+    (isVs() && myTeam ? " · Tim " + myTeam : "");
   const opNm = near ? displayName(near) + (others ? " +" + others : "") : "Lawan";
   const myHp = Math.round(clamp(myHealth, 0, config.max_health));
   const opHp = Math.round(clamp(near ? near.health : config.max_health, 0, config.max_health));
-  const sig = [myNm, opNm, myHp, opHp, fmtTime(timeLeftMs), round, scores, config.max_health].join("|");
+  const timerText = phase === "buy"
+    ? String(Math.max(0, Math.ceil((buyEndsAt - Date.now()) / 1000)))
+    : fmtTime(timeLeftMs);
+  const roundText = isVs()
+    ? "Ronde " + round + " · " + teamScoreText()
+    : "Ronde " + round + (scores ? " · " + scores : "");
+  const sig = [myNm, opNm, myHp, opHp, timerText, roundText, config.max_health,
+    roomMode, myMoney, myArmor, myMedkits, phase, iAmDeadVs()].join("|");
   if (sig !== hudSig) {
     hudSig = sig;
     els.myName.textContent = myNm;
@@ -1729,10 +2414,51 @@ function updateHud() {
     els.opHpNum.textContent = opHp;
     els.myHpFill.style.width = clamp(myHp / config.max_health * 100, 0, 100) + "%";
     els.opHpFill.style.width = clamp(opHp / config.max_health * 100, 0, 100) + "%";
-    els.timer.textContent = fmtTime(timeLeftMs);
-    els.roundScore.textContent = "Ronde " + round + (scores ? " · " + scores : "");
+    els.timer.textContent = timerText;
+    els.roundScore.textContent = roundText;
+    // VS cluster: armor bar, money/armor/medkit pill, HEAL, teammate status
+    els.armorRow.style.display = isVs() ? "flex" : "none";
+    els.myArmorFill.style.width = clamp(myArmor / ARMOR_MAX * 100, 0, 100) + "%";
+    els.myArmorNum.textContent = myArmor;
+    els.vsBar.style.display = isVs() ? "flex" : "none";
+    els.vsMoney.textContent = "💰 $" + myMoney;
+    els.vsArmor.textContent = "🛡 " + myArmor;
+    els.vsMedkits.textContent = "✚ " + myMedkits;
+    els.healBtn.style.display = myMedkits > 0 ? "block" : "none";
+    els.healBtn.textContent = "HEAL ✚" + myMedkits;
+    els.healBtn.disabled = phase !== "playing" || roundOver || iAmDeadVs() ||
+      myHealth >= config.max_health;
   }
+  if (isVs()) renderTeamStatus();
   updateAmmoHud();
+}
+function renderTeamStatus() {
+  const mates = teammates();
+  const rows = [{ name: "Kamu", health: myHealth, down: iAmDeadVs(), connected: true }]
+    .concat(mates.map(pl => ({ name: displayName(pl), health: pl.health,
+      down: pl.down || pl.health <= 0, connected: pl.connected })));
+  const sig = (myTeam || "?") + ";" + rows.map(r =>
+    [r.name, Math.round(r.health), r.down, r.connected].join("|")).join(";");
+  if (sig === teamStatusSig) return;
+  teamStatusSig = sig;
+  els.teamStatus.textContent = "";
+  const title = document.createElement("div"); title.className = "tsTitle";
+  title.textContent = "TIM " + (myTeam || "?") + (myTeam === "A" ? " 🔵" : myTeam === "B" ? " 🔴" : "");
+  els.teamStatus.appendChild(title);
+  if (!mates.length) {
+    const d = document.createElement("div"); d.className = "tsRow";
+    d.textContent = "Belum ada teman setim";
+    els.teamStatus.appendChild(d);
+  }
+  for (const r of rows) {
+    const d = document.createElement("div");
+    d.className = "tsRow" + (r.down ? " dead" : "");
+    const a = document.createElement("span"); a.textContent = r.name;
+    const b = document.createElement("span");
+    b.textContent = r.connected === false ? "offline" :
+      r.down ? "💀 gugur" : "HP " + Math.round(clamp(r.health, 0, config.max_health));
+    d.append(a, b); els.teamStatus.appendChild(d);
+  }
 }
 let ammoSig = "";
 function updateAmmoHud() {
@@ -1741,7 +2467,8 @@ function updateAmmoHud() {
   ammoSig = sig;
   els.ammoCur.textContent = clamp(Math.round(num(myAmmo, 0)), 0, 999);
   els.ammoNum.className = myAmmo <= 0 ? "empty" : (myAmmo <= Math.ceil(magSize() / 4) ? "low" : "");
-  els.reloadBtn.disabled = phase !== "playing" || myReloading || myAmmo >= magSize();
+  els.reloadBtn.disabled = phase !== "playing" || roundOver || iAmDeadVs() ||
+    myReloading || myAmmo >= magSize();
   els.reloadBtn.classList.toggle("urgent", phase === "playing" && !myReloading && myAmmo <= 0);
   els.reloadBarWrap.style.opacity = myReloading ? 1 : 0;
   if (!myReloading) els.reloadBar.style.width = "0%";
@@ -1754,7 +2481,7 @@ function releaseWakeLock() {
   if (wl) { try { const pr = wl.release(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {} }
 }
 async function syncWakeLock() {
-  const want = (phase === "playing" || phase === "countdown") &&
+  const want = (phase === "playing" || phase === "countdown" || phase === "buy") &&
     !IS_DEMO && !document.hidden && !!navigator.wakeLock;
   if (!want) { releaseWakeLock(); return; }
   if (wakeLock || wakeLockRequesting) return;
@@ -1762,7 +2489,7 @@ async function syncWakeLock() {
   try {
     wakeLock = await navigator.wakeLock.request("screen");
     wakeLock.addEventListener("release", () => { wakeLock = null; });
-    if (phase !== "playing" && phase !== "countdown") releaseWakeLock();
+    if (phase !== "playing" && phase !== "countdown" && phase !== "buy") releaseWakeLock();
   } catch (_) { wakeLock = null; /* unsupported/denied: play continues without it */ }
   wakeLockRequesting = false;
 }
@@ -1813,7 +2540,7 @@ function project(pos) {
   const y = innerHeight/2 - Math.tan(dPitch) / Math.tan(vfov/2) * (innerHeight/2);
   const dot = clamp((rel[0]*forward[0] + rel[1]*forward[1] + rel[2]*forward[2]) / dist, -1, 1);
   return { dist, dYaw, dPitch, x, y, hfov, vfov, angle: Math.acos(dot),
-    onScreen: Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 + 0.15 &&
+    onScreen: Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 &&
       Number.isFinite(x) && Number.isFinite(y) };
 }
 let arrowSig = "", crossSig = "";
@@ -1823,10 +2550,10 @@ function renderScene(now) {
   if (myReloading)
     els.reloadBar.style.width =
       (clamp((Date.now() - reloadStartedAt) / reloadMs(), 0, 1) * 100).toFixed(1) + "%";
-  const inMatch = phase === "playing" || phase === "countdown";
+  const inMatch = phase === "playing" || phase === "countdown" || phase === "buy";
   const showWorld = (arenaSynced || inMatch) && phase !== "ended";
-  let enemyOnTarget = false, nearestOff = null;
-  const alive = showWorld ? aliveOpponents()
+  let enemyOnTarget = false, teammateOnTarget = false, nearestOff = null;
+  const alive = showWorld ? aliveOthers()   // teammates get markers too (blue)
     .map(pl => ({ pl, pr: project(pl.pos) })).filter(o => o.pr)
     .sort((a, b) => a.pr.dist - b.pr.dist) : [];
   pools.oppPool.forEach((slot, i) => {
@@ -1835,9 +2562,14 @@ function renderScene(now) {
       if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
       return;
     }
-    if (phase === "playing" && o.pr.angle <= hitTolerance()) enemyOnTarget = true;
+    const friendly = isTeammate(o.pl);
+    if (phase === "playing" && o.pr.dist <= weaponRange() &&
+        o.pr.angle <= hitTolerance() +
+          Math.asin(clamp(targetRadius() / o.pr.dist, 0, 1))) {
+      if (friendly) teammateOnTarget = true; else enemyOnTarget = true;
+    }
     if (!o.pr.onScreen) {
-      if (!nearestOff) nearestOff = o;       // alive sorted by dist: nearest first
+      if (!nearestOff && !friendly) nearestOff = o;  // arrow only points at enemies
       if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
       return;
     }
@@ -1847,22 +2579,27 @@ function renderScene(now) {
     slot.ring.style.height = size + "px";
     slot.root.style.left = o.pr.x + "px";
     slot.root.style.top = o.pr.y + "px";
-    const tag = displayName(o.pl) + " · " + o.pr.dist.toFixed(0) + "m";
+    const tag = displayName(o.pl) +
+      (friendly ? " · HP " + Math.round(clamp(o.pl.health, 0, config.max_health)) : "") +
+      " · " + o.pr.dist.toFixed(0) + "m";
     const hp = Math.round(clamp(o.pl.health / config.max_health * 100, 0, 100));
-    const sig = tag + "|" + hp;
+    const sig = tag + "|" + hp + "|" + (friendly ? "F" : "E");
     if (sig !== slot.sig) {
       slot.sig = sig;
+      slot.root.className = "oppMarker " + (friendly ? "friendly" : "enemy");
       slot.tag.textContent = tag;
       slot.hpFill.style.width = hp + "%";
     }
     slot.root.style.display = "block";
   });
-  // Loot markers + pickup target (crosshair within 0.18 rad, within 8 m)
+  // Loot markers + pickup target (crosshair within 0.18 rad, within 8 m,
+  // aiming down-ish at the floor loot: pitch <= -0.03 rad, same as Android)
   let bestLoot = null;
-  const lootShown = (showWorld && inMatch) ? lootItems
+  const lootShown = (showWorld && inMatch && !isVs()) ? lootItems
     .map(l => ({ l, pr: project(l.pos) })).filter(o => o.pr) : [];
   for (const o of lootShown)
-    if (phase === "playing" && o.pr.angle <= 0.18 && o.pr.dist <= 8 &&
+    if (phase === "playing" && myPitch() <= -0.03 &&
+        o.pr.angle <= 0.18 && o.pr.dist <= 8 &&
         (!bestLoot || o.pr.angle < bestLoot.pr.angle)) bestLoot = o;
   lootTarget = bestLoot ? bestLoot.l : null;
   pools.lootPool.forEach((slot, i) => {
@@ -1896,19 +2633,21 @@ function renderScene(now) {
   } else {
     els.pickupBtn.style.display = "none";
   }
-  const crossState = enemyOnTarget ? "enemy" : (lootTarget ? "loot" : "");
+  const crossState = enemyOnTarget ? "enemy" :
+    (teammateOnTarget ? "teammate" : (lootTarget ? "loot" : ""));
   if (crossState !== crossSig) {
     crossSig = crossState;
     els.cross.classList.toggle("on-target", crossState === "enemy");
+    els.cross.classList.toggle("on-teammate", crossState === "teammate");
     els.cross.classList.toggle("on-loot", crossState === "loot");
   }
   if (nearestOff && showWorld) {
     const { pl, pr } = nearestOff;
     let dir;
     if (Math.abs(pr.dYaw) > 2.4) dir = "di belakang, putar badan! ↩";
-    else if (Math.abs(pr.dYaw) <= 2.4 && pr.dPitch > pr.vfov/2) dir = "di atas ⬆";
-    else if (Math.abs(pr.dYaw) <= 2.4 && pr.dPitch < -pr.vfov/2) dir = "di bawah ⬇";
-    else dir = pr.dYaw < 0 ? "di kanan ➡" : "⬅ di kiri";
+    else if (Math.abs(pr.dYaw) > pr.hfov/2) dir = pr.dYaw < 0 ? "di kanan ➡" : "⬅ di kiri";
+    else if (pr.dPitch > 0) dir = "di atas ⬆";
+    else dir = "di bawah ⬇";
     const txt = displayName(pl) + " " + dir + " · " + pr.dist.toFixed(0) + "m";
     if (txt !== arrowSig) { arrowSig = txt; els.arrow.textContent = txt; }
     els.arrow.style.display = "block";
@@ -1916,7 +2655,7 @@ function renderScene(now) {
     arrowSig = "";
     els.arrow.style.display = "none";
   }
-  if (phase === "playing") updateHud();
+  if (phase === "playing" || phase === "buy") updateHud();
 }
 manualForward();
 syncWeaponUi(); renderPlayerList(); updateButtons(); updateHud();
@@ -1924,33 +2663,56 @@ requestAnimationFrame(renderScene);
 
 // Demo (?demo=1): fake FFA match for screenshots/design checks. No socket is
 // ever opened (send/connectThen guard on IS_DEMO), badge stays visible, and
-// Keluar reloads without the param. Extras: &weapon=smg, &fire=1, &reload=1.
+// Keluar reloads without the param. Extras: &weapon=smg, &fire=1, &reload=1,
+// &mode=vs (team match), &mode=vs&buy=1 (buy phase), &mode=vs&lobby=1 (team lobby).
 if (IS_DEMO) {
   const q = new URLSearchParams(location.search);
-  selectedWeapon = currentWeapon = validWeapon(q.get("weapon")) || "sniper";
+  const demoVs = q.get("mode") === "vs";
+  if (demoVs) { selectedMode = "vs"; roomMode = "vs"; }
+  selectedWeapon = currentWeapon = validWeapon(q.get("weapon")) || (demoVs ? "smg" : "sniper");
   myId = "demo-me"; roomCode = "DEMO"; isHost = true; arenaSynced = true;
   spawnPosition = [0, 1.5, 0];
   players.clear();
   notePlayer({ id: myId, name: playerName(), role: "host", weapon: currentWeapon,
-    health: 82, score: 2, ready: true, connected: true, pos: spawnPosition });
+    health: 82, score: 2, ready: true, connected: true, pos: spawnPosition,
+    team: demoVs ? "A" : null, money: demoVs ? 1450 : 800, armor: demoVs ? 35 : 0,
+    medkits: demoVs ? 2 : 0, buy_done: false });
   notePlayer({ id: "demo-1", name: "Bima", health: 64, score: 1, ready: true,
-    connected: true, weapon: "smg", pos: [-1.4, 1.5, -6] });
-  notePlayer({ id: "demo-2", name: "Sari", health: 88, score: 2, ready: true,
-    connected: true, weapon: "pistol", pos: [0.55, 1.55, -8.5] });
+    connected: true, weapon: "smg", pos: [-1.4, 1.5, -6],
+    team: demoVs ? "A" : null, money: 900, buy_done: true });
+  notePlayer({ id: "demo-2", name: "Sari", health: 88, score: 2, ready: !demoVs,
+    connected: true, weapon: "pistol", pos: [0.55, 1.55, -8.5],
+    team: demoVs ? "B" : null, money: 2100, buy_done: true });
   notePlayer({ id: "demo-3", name: "Raka", health: 37, score: 0, ready: true,
-    connected: true, weapon: "sniper", pos: [2.4, 1.5, -5.5] });
+    connected: true, weapon: "sniper", pos: [2.4, 1.5, -5.5],
+    team: demoVs ? "B" : null, money: 500, buy_done: false });
   lootItems = sanitizeLoot([
     { id: "loot-medkit", type: "medkit", position: [0.25, 1.05, -4] },
     { id: "loot-ammo", type: "ammo", position: [-2.2, 0.7, -5] },
     { id: "loot-smg", type: "weapon_smg", position: [2.0, 0.7, -6.5] }
   ]);
-  phase = "playing"; round = 2; myScore = 2; timeLeftMs = 75400;
+  phase = "playing"; round = demoVs ? 3 : 2; myScore = 2; timeLeftMs = 75400;
+  if (demoVs) teamScore = { A: 2, B: 1 };
   myHealth = 82; prevMyHealth = 82;
   myAmmo = Math.max(1, magSize() - 1); myReloading = false;
   els.panel.style.display = "none";
   setStatus("Mode demo — nggak nyambung server.");
   weaponUiSig = ""; ammoSig = ""; hudSig = ""; playerListSig = "";
+  buySig = ""; teamStatusSig = "";
   syncWeaponUi(); renderPlayerList(); updateButtons(); updateHud();
+  if (demoVs && q.has("lobby")) {            // VS team lobby screenshot
+    phase = "lobby"; arenaSynced = false;
+    els.panel.style.display = "block";
+    els.roomCodeBig.textContent = "DEMO";
+    els.roomBig.style.display = "block";
+    myReady = false; syncReadyButton();
+    setStatus("Room DEMO (VS). Atur tim pakai tombol Pindah Tim, READY semua, host START.");
+    playerListSig = ""; renderPlayerList(); updateButtons(); updateHud();
+  }
+  if (demoVs && q.has("buy")) {              // VS buy phase screenshot
+    myHealth = 100; prevMyHealth = 100;
+    enterBuyPhase(12000);
+  }
   if (q.has("fire")) setInterval(() => { if (!document.hidden) playRecoil(); }, 900);
   if (q.has("reload")) {
     const loop = () => { if (document.hidden) return;

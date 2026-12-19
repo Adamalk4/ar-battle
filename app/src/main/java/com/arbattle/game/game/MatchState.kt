@@ -11,8 +11,14 @@ enum class MatchPhase {
     /** Both players synced their AR frames; countdown to first shot. */
     COUNTDOWN,
 
+    /** VS only: buy phase before a round (15 s). FIRE is disabled. */
+    BUY,
+
     /** Live gameplay. */
     PLAYING,
+
+    /** VS only: round finished, banner up, waiting for buy phase / match end. */
+    ROUND_END,
 
     /** Round finished; result overlay visible, rematch possible. */
     ENDED
@@ -31,6 +37,15 @@ data class MatchState(
     val timeRemainingMs: Long = config.matchDurationSec * 1000L,
     val round: Int = 1,
     val winnerId: String? = null,
+    /** "ffa" / "vs" (Protocol.MODE_*); old servers mean FFA. */
+    val mode: String = Protocol.MODE_FFA,
+    /** VS rounds won per team (first to 4). */
+    val teamScoreA: Int = 0,
+    val teamScoreB: Int = 0,
+    /** VS winning team at match end; null in FFA / while playing. */
+    val winnerTeam: String? = null,
+    /** Wall-clock deadline (epoch ms) of the current buy phase; 0 = none. */
+    val buyEndsAtMs: Long = 0L,
     /** True once both devices have agreed on the arena transform. */
     val isArenaSynced: Boolean = false,
     /** Set when the local player is waiting to respawn. */
@@ -44,8 +59,36 @@ data class MatchState(
 ) {
     /** Everyone except the local player. */
     val opponents: List<PlayerState> get() = allPlayers.filter { it.id != localPlayer.id }
+
+    val isVs: Boolean get() = mode == Protocol.MODE_VS
+
+    /** Local player's VS team "A"/"B", or null in FFA / before assignment. */
+    val localTeam: String? get() = localPlayer.team
+
+    /**
+     * Players the local player may shoot: everyone else in FFA; only the
+     * other team in VS. A VS player with no team yet counts as an enemy so
+     * markers never silently vanish if the server is mid-assignment.
+     */
+    val enemies: List<PlayerState>
+        get() = if (!isVs) opponents
+        else opponents.filter { it.team == null || it.team != localTeam }
+
+    /** VS teammates (excluding self); empty in FFA. */
+    val teammates: List<PlayerState>
+        get() = if (!isVs) emptyList()
+        else opponents.filter { it.team != null && it.team == localTeam }
+
+    fun teamPlayers(team: String): List<PlayerState> =
+        allPlayers.filter { it.team == team }
+
     val isLocalAlive: Boolean get() = localPlayer.health > 0 && !localPlayer.isDown
     val isMatchLive: Boolean get() = phase == MatchPhase.PLAYING
+
+    /** Seconds left in the buy phase (ceil, so "1" shows until it truly ends). */
+    fun buySecondsRemaining(nowMs: Long = System.currentTimeMillis()): Int =
+        if (buyEndsAtMs <= 0L) 0
+        else ((buyEndsAtMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(0)
     /** FIRE button is tappable (empty/reloading taps give feedback, not shots). */
     val canFire: Boolean get() = phase == MatchPhase.PLAYING && isLocalAlive
 

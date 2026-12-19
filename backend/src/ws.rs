@@ -91,7 +91,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             .and_then(Value::as_str)
                             .unwrap_or("Player")
                             .to_string();
-                        state.create_room(&mut ctx, name, tx.clone()).await;
+                        // "vs" for Mode VS; anything else (or absent) is FFA.
+                        let mode = value
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .unwrap_or("ffa")
+                            .to_string();
+                        state.create_room(&mut ctx, name, mode, tx.clone()).await;
                     }
 
                     "join_room" => {

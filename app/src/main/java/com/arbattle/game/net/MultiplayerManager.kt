@@ -106,8 +106,10 @@ class MultiplayerManager(
      * Connects to the match server and optionally creates or joins a room.
      *
      * @param roomCode room to join, or null/blank to create a new one.
+     * @param mode "ffa" / "vs" for a newly created room; ignored when joining
+     *   (the room's mode comes back in `joined`).
      */
-    fun connect(url: String, roomCode: String?, name: String) {
+    fun connect(url: String, roomCode: String?, name: String, mode: String = Protocol.MODE_FFA) {
         localPlayerName = name.trim().take(24).ifBlank { "Player" }
         hasConnectedOnce = false
         val create = roomCode.isNullOrBlank()
@@ -115,7 +117,7 @@ class MultiplayerManager(
 
         // Built lazily so it can read _playerId once the server assigns it.
         pendingJoin = {
-            if (create) Protocol.createRoom(localPlayerName)
+            if (create) Protocol.createRoom(localPlayerName, mode)
             else Protocol.joinRoom(roomCode!!, localPlayerName, _playerId.value)
         }
 
@@ -141,7 +143,7 @@ class MultiplayerManager(
         _arenaTransform.value = ArenaTransform.IDENTITY
         sceneModel.arenaTransform = ArenaTransform.IDENTITY
         sceneModel.enemyVisible = false
-        matchManager.resetToLobby()
+        matchManager.resetToLobby(clearMode = true)
     }
 
     fun shutdown() {
@@ -201,7 +203,7 @@ class MultiplayerManager(
                 _isHost.value = true
                 matchManager.setLocalPlayer(message.playerId, localPlayerName)
                 matchManager.applyConfig(message.config)
-                matchManager.applyRoomCreated(message.room, message.playerId, message.spawnPosition)
+                matchManager.applyRoomCreated(message)
                 applySpawnTransform()
                 startPoseBroadcast()
             }
@@ -249,6 +251,14 @@ class MultiplayerManager(
             is Protocol.ServerMessage.HitRejected -> matchManager.applyHitRejected(message)
 
             is Protocol.ServerMessage.PickupResult -> matchManager.applyPickupResult(message)
+
+            is Protocol.ServerMessage.BuyPhase -> matchManager.applyBuyPhase(message)
+
+            is Protocol.ServerMessage.BuyResult -> matchManager.applyBuyResult(message)
+
+            is Protocol.ServerMessage.MedkitResult -> matchManager.applyMedkitResult(message)
+
+            is Protocol.ServerMessage.RoundEnd -> matchManager.applyRoundEnd(message)
 
             is Protocol.ServerMessage.MatchEnd ->
                 matchManager.applyMatchEnd(message, _playerId.value ?: "P1")
@@ -329,6 +339,29 @@ class MultiplayerManager(
 
     fun sendRematch() {
         client.send(Protocol.rematch())
+    }
+
+    // ------------------------------------------------------------------ VS outbound
+
+    /** VS lobby: request a move to team "A"/"B"; state broadcast confirms. */
+    fun sendSwitchTeam(team: String) {
+        client.send(Protocol.switchTeam(team))
+    }
+
+    /** VS buy phase purchase intent; buy_result confirms the economy. */
+    fun sendBuy(item: String) {
+        client.send(Protocol.buy(item))
+    }
+
+    /** VS buy phase: SIAP. Mirrored locally so the button locks instantly. */
+    fun sendBuyDone() {
+        matchManager.applyLocalBuyDone()
+        client.send(Protocol.buyDone())
+    }
+
+    /** VS: use a carried medkit; medkit_result confirms HP/count. */
+    fun sendUseMedkit() {
+        client.send(Protocol.useMedkit())
     }
 
     // ------------------------------------------------------------------ pose loop

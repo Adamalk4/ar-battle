@@ -1,5 +1,9 @@
 package com.arbattle.game
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.KeyEvent
@@ -51,6 +55,10 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
     companion object {
         private const val SCOPE = "MainActivity"
+
+        /** Public download / browser-play page shared by "Ajak Teman". */
+        private const val INVITE_URL =
+            "https://ar-battle-server.adamalk4.workers.dev/download"
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -72,8 +80,9 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     private lateinit var gameManager: GameManager
     private lateinit var soundManager: SoundManager
 
-    /** Last seen local HP / reloading flag, for damage + reload feedback edges. */
+    /** Last seen local HP / armor / reloading flag, for damage feedback edges. */
     private var lastLocalHealth: Int? = null
+    private var lastLocalArmor: Int? = null
     private var lastReloading = false
     private var lastReloadFeedbackAtMs = 0L
 
@@ -238,12 +247,15 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     matchManager.state.collect { state ->
-                        // Damage feedback on HP drop: thud + vignette + direction.
+                        // Damage feedback on HP drop (or VS armor absorbing a
+                        // hit): thud + vignette + direction.
                         val prevHealth = lastLocalHealth
-                        if (prevHealth != null &&
-                            state.phase == MatchPhase.PLAYING &&
+                        val prevArmor = lastLocalArmor
+                        val hpDropped = prevHealth != null &&
                             state.localPlayer.health < prevHealth
-                        ) {
+                        val armorDropped = prevArmor != null &&
+                            state.localPlayer.armor < prevArmor
+                        if (state.phase == MatchPhase.PLAYING && (hpDropped || armorDropped)) {
                             soundManager.damageThud()
                             val shooter = lastShooterId?.takeIf {
                                 System.currentTimeMillis() - lastShooterAtMs < 2_000L
@@ -251,6 +263,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                             ui.showDamageFeedback(gameManager.opponentRelativeBearing(shooter))
                         }
                         lastLocalHealth = state.localPlayer.health
+                        lastLocalArmor = state.localPlayer.armor
 
                         // Server-driven reload start (not initiated locally just now):
                         // play the same sound/animation as a local reload.
@@ -265,15 +278,31 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                         lastReloading = reloading
 
                         ui.reflectPhase(state)
-                        // Host-only Start, enabled with >=2 players. Auto-start
-                        // when everyone is ready remains server-driven.
+                        // Host-only Start, enabled with >=2 players (VS also
+                        // needs both teams filled). Auto-start when everyone
+                        // is ready remains server-driven.
                         val isHost = multiplayerManager.isHost.value ||
                             state.localPlayer.isHost
-                        ui.setStartMatchEnabled(isHost && state.allPlayers.size >= 2)
+                        val teamsReady = !state.isVs ||
+                            (state.teamPlayers("A").isNotEmpty() &&
+                                state.teamPlayers("B").isNotEmpty())
+                        ui.setStartMatchEnabled(
+                            isHost && state.allPlayers.size >= 2 && teamsReady
+                        )
                         val readyCount = state.allPlayers.count { it.isReady }
                         ui.setOpponentStatus(
-                            "Players: ${state.allPlayers.size}/8 · ready $readyCount" +
-                                if (isHost) " · you are host" else ""
+                            if (state.isVs) {
+                                val teamLabel = state.localTeam?.let { " · kamu Tim $it" } ?: ""
+                                val emptyHint = if (!teamsReady) {
+                                    " · tim lawan masih kosong!"
+                                } else ""
+                                "Mode VS$teamLabel · pemain ${state.allPlayers.size}/8" +
+                                    " · ready $readyCount" +
+                                    (if (isHost) " · kamu host" else "") + emptyHint
+                            } else {
+                                "Players: ${state.allPlayers.size}/8 · ready $readyCount" +
+                                    if (isHost) " · you are host" else ""
+                            }
                         )
                     }
                 }
@@ -323,7 +352,49 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                                 }
                                 "reloading" -> ui.setStatus("Reloading…")
                                 "cooldown" -> Unit
+                                "friendly_fire" -> {
+                                    soundManager.emptyClick()
+                                    ui.showFriendlyFire()
+                                }
                                 else -> ui.setStatus("Shot rejected: ${event.reason}")
+                            }
+                            is MatchManager.Event.BuyResult -> {
+                                if (event.ok) {
+                                    soundManager.pickup()
+                                    ui.showBuyFeedback(
+                                        "Beli ${event.item.uppercase()} berhasil! 🎉",
+                                        ok = true
+                                    )
+                                } else {
+                                    soundManager.emptyClick()
+                                    ui.showBuyFeedback(
+                                        buyFailText(event.item, event.reason),
+                                        ok = false
+                                    )
+                                }
+                            }
+                            is MatchManager.Event.MedkitResult -> {
+                                if (event.ok) {
+                                    soundManager.pickup()
+                                    ui.setStatus("Medkit kepakai, +50 HP 💊")
+                                } else {
+                                    soundManager.emptyClick()
+                                    ui.setStatus(medkitFailText(event.reason))
+                                }
+                            }
+                            is MatchManager.Event.VsRoundEnd -> {
+                                val state = matchManager.state.value
+                                ui.showRoundBanner(
+                                    winnerTeam = event.winnerTeam,
+                                    round = event.round,
+                                    teamScoreA = event.teamScoreA,
+                                    teamScoreB = event.teamScoreB,
+                                    localTeam = state.localTeam
+                                )
+                                ui.setStatus(
+                                    "Skor sementara A ${event.teamScoreA} — " +
+                                        "${event.teamScoreB} B. Siap-siap beli lagi!"
+                                )
                             }
                             MatchManager.Event.RoundEnded -> ui.showResult(matchManager.state.value)
                             MatchManager.Event.ArenaSynced ->
@@ -370,8 +441,10 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                         ui.setLootPrompt(loot?.label)
                         ui.setCrosshairOnTarget(
                             onTarget = gameManager.isAimOnOpponent(),
-                            onLoot = loot != null
+                            onLoot = loot != null,
+                            onTeammate = gameManager.isAimOnTeammate()
                         )
+                        ui.tickBuyCountdown(matchManager.state.value)
                         ui.updateSceneOverlay(
                             gameManager.computeProjection(binding.root.width, binding.root.height)
                         )
@@ -404,6 +477,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     override fun onReloadPressed() {
         val state = matchManager.state.value
         when {
+            state.phase == MatchPhase.BUY -> ui.setStatus("Lagi buy phase, belum bisa reload.")
             state.phase != MatchPhase.PLAYING -> ui.setStatus("Reload during the match.")
             state.localPlayer.isReloading -> ui.setStatus("Already reloading…")
             state.localPlayer.ammo >= state.localPlayer.weaponSpec.magSize ->
@@ -431,6 +505,10 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     }
 
     override fun onWeaponSelected(weaponId: String) {
+        if (matchManager.state.value.isVs) {
+            ui.setLobbyStatus("Di mode VS senjata dibeli pas buy phase, bukan loadout.")
+            return
+        }
         // Works offline too (local mirror); server confirms via state.weapon.
         multiplayerManager.sendSelectWeapon(weaponId)
         ui.setLobbyStatus("Loadout: ${weaponId.uppercase()}")
@@ -443,6 +521,79 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         } else {
             ui.setStatus("Offline — loot pickup needs the server.")
         }
+    }
+
+    // ------------------------------------------------------------------ VS listener
+
+    override fun onSwitchTeamPressed() {
+        if (!multiplayerManager.isConnected) {
+            ui.setLobbyStatus("Connect dulu baru bisa pindah tim.")
+            return
+        }
+        val state = matchManager.state.value
+        val target = when (state.localTeam) {
+            "A" -> "B"
+            "B" -> "A"
+            else -> {
+                ui.setLobbyStatus("Tim kamu belum kebaca, tunggu sebentar ya…")
+                return
+            }
+        }
+        multiplayerManager.sendSwitchTeam(target)
+        ui.setLobbyStatus("Pindah ke Tim $target…")
+    }
+
+    override fun onBuyPressed(item: String) {
+        if (!multiplayerManager.isConnected) {
+            ui.showBuyFeedback("Offline — beli butuh server.", ok = false)
+            return
+        }
+        multiplayerManager.sendBuy(item)
+    }
+
+    override fun onBuyDonePressed() {
+        if (!multiplayerManager.isConnected) {
+            ui.showBuyFeedback("Offline — nggak bisa SIAP.", ok = false)
+            return
+        }
+        multiplayerManager.sendBuyDone()
+        ui.showBuyFeedback("Siap! Nunggu yang lain siap juga…", ok = true)
+    }
+
+    override fun onHealPressed() {
+        val state = matchManager.state.value
+        when {
+            !multiplayerManager.isConnected ->
+                ui.setStatus("Offline — medkit butuh server.")
+            state.phase != MatchPhase.PLAYING ->
+                ui.setStatus("Medkit dipakai pas ronde jalan ya.")
+            state.localPlayer.medkits <= 0 ->
+                ui.setStatus("Medkit habis. Beli lagi pas buy phase!")
+            state.localPlayer.health >= state.localPlayer.maxHealth ->
+                ui.setStatus("HP masih penuh, simpan dulu medkitnya.")
+            else -> multiplayerManager.sendUseMedkit()
+        }
+    }
+
+    /** Friendly buy-failure line; unknown server reasons pass through. */
+    private fun buyFailText(item: String, reason: String?): String = when (reason) {
+        "insufficient_money", "not_enough_money", "insufficient_funds" ->
+            "Uang nggak cukup buat ${item.uppercase()} 😅"
+        "armor_full" -> "Armor udah penuh (50)."
+        "medkit_full", "max_medkits", "medkits_full" -> "Medkit udah max 3."
+        "ammo_full" -> "Peluru udah penuh."
+        "already_owned", "already_have" -> "Udah punya ${item.uppercase()}."
+        "not_buy_phase", "wrong_phase" -> "Buy phase udah lewat!"
+        null, "" -> "Beli ${item.uppercase()} gagal."
+        else -> "Beli ${item.uppercase()} gagal: $reason"
+    }
+
+    private fun medkitFailText(reason: String?): String = when (reason) {
+        "no_medkit", "no_medkits" -> "Medkit habis. Beli lagi pas buy phase!"
+        "full_hp", "hp_full" -> "HP masih penuh, simpan dulu medkitnya."
+        "dead", "down" -> "Udah gugur, medkit nggak bisa dipakai."
+        null, "" -> "Medkit gagal dipakai."
+        else -> "Medkit gagal: $reason"
     }
 
     override fun onCreateRoomPressed() {
@@ -462,6 +613,48 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         connectToServer(createNew = false, roomCode = code)
     }
 
+    // ------------------------------------------------------------------ invite
+
+    /**
+     * Invite text for "Ajak Teman". Includes the room code + mode only when
+     * actually in a room ([MultiplayerManager.roomCode] is set on
+     * room_created/joined and cleared on disconnect); the mode comes from the
+     * mirrored [MatchState], so a joined VS room says VS even though the
+     * lobby toggle only picks the mode for newly created rooms.
+     */
+    private fun buildInviteText(): String {
+        val base = "Main AR Battle bareng gw! Download APK / main di browser: $INVITE_URL"
+        val code = multiplayerManager.roomCode.value?.takeIf { it.isNotBlank() }
+            ?: return base
+        val modeLabel = if (matchManager.state.value.isVs) "Mode VS" else "Mode FFA"
+        return "$base\nKode room: $code ($modeLabel)"
+    }
+
+    override fun onShareInvitePressed() {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Main AR Battle bareng gw!")
+            putExtra(Intent.EXTRA_TEXT, buildInviteText())
+        }
+        // No app can handle the share (rare): fall back to copying the text.
+        runCatching {
+            startActivity(Intent.createChooser(sendIntent, "Ajak teman main AR Battle"))
+        }.onFailure {
+            Logx.w(SCOPE, "share sheet unavailable: ${it.message}")
+            onCopyInvitePressed()
+        }
+    }
+
+    override fun onCopyInvitePressed() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            ui.setLobbyStatus("Clipboard nggak tersedia di HP ini 😅")
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("AR Battle invite", buildInviteText()))
+        ui.setLobbyStatus("Teks ajakan disalin! 📋 Tempel di WA/chat temanmu ya.")
+    }
+
     override fun onConnectPressed(url: String, roomCode: String?) {
         if (url.isBlank()) {
             ui.setLobbyStatus("Server URL is empty.")
@@ -478,9 +671,18 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         }
         val url = ui.serverUrlInput().ifBlank { AppConfig.defaultServerUrl }
         val name = ui.currentPlayerName()
+        // Mode toggle only applies to a newly created room; joining adopts
+        // whatever mode the room already runs.
+        val mode = if (createNew) ui.selectedMode() else "ffa"
         // Status first, so a malformed-URL error from connect() is not overwritten.
-        ui.setLobbyStatus(if (createNew) "Creating room…" else "Joining $roomCode…")
-        multiplayerManager.connect(url, if (createNew) null else roomCode, name)
+        ui.setLobbyStatus(
+            when {
+                createNew && mode == "vs" -> "Membuat room VS…"
+                createNew -> "Creating room…"
+                else -> "Joining $roomCode…"
+            }
+        )
+        multiplayerManager.connect(url, if (createNew) null else roomCode, name, mode)
     }
 
     override fun onDisconnectPressed() {
@@ -525,6 +727,12 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         }
         if (state.allPlayers.size < 2) {
             ui.setLobbyStatus("Need at least 2 players to start.")
+            return
+        }
+        if (state.isVs &&
+            (state.teamPlayers("A").isEmpty() || state.teamPlayers("B").isEmpty())
+        ) {
+            ui.setLobbyStatus("Tim A dan Tim B harus ada isinya dulu. Ada yang pindah tim yuk!")
             return
         }
         multiplayerManager.startMatch()

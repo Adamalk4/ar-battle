@@ -488,6 +488,87 @@ const stillLive = await D.waitFor("hit_rejected");
 check("match still live after leave (fire judged, sky miss)", stillLive.reason === "miss");
 A.close(); B.close(); D.close();
 
+// --- Detection edge cases: behind, collinear, loot behind (FFA 3p) --------
+// Virtual markers only: poses place players, fire/pickup are judged
+// purely on marker geometry. P1 ammo: behind miss 12->11, collinear
+// hit 11->10.
+const d1 = new Client("d1"), d2 = new Client("d2"), d3 = new Client("d3");
+await Promise.all([d1.opened, d2.opened, d3.opened]);
+d1.send({ type: "create_room", name: "D1" });
+const createdDet = await d1.waitFor("room_created");
+d2.send({ type: "join_room", room: createdDet.room, name: "D2" });
+await d2.waitFor("joined");
+d3.send({ type: "join_room", room: createdDet.room, name: "D3" });
+await d3.waitFor("joined");
+d1.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
+d2.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [4.24, 1.5, 4.24] });
+await d1.waitFor("arena_sync");
+for (const cl of [d1, d2, d3]) cl.send({ type: "ready", value: true });
+await d1.waitFor("match_start");
+
+// Opponent behind: P2 directly behind P1, P3 off to the side.
+d1.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0, aim: [0, 0, -1] });
+d2.send({ type: "pose", pos: [0, 1.5, 6], yaw: Math.PI, aim: [0, 0, -1] });
+d3.send({ type: "pose", pos: [6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
+await d1.waitFor("state", 8000, (m) =>
+  m.phase === "playing" &&
+  m.players?.find((pl) => pl.id === "P2")?.pos?.[2] === 6);
+d1.queue = [];
+const behindShotAt = Date.now();
+d1.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+const behindMiss = await d1.waitFor("hit_rejected");
+check("opponent behind shooter: fire forward -> miss", behindMiss.reason === "miss");
+const behindState = await d1.waitFor("state", 4000, (m) =>
+  m.players?.find((pl) => pl.id === "P1")?.ammo === 11);
+check("behind shot spent ammo, P2/P3 hp 100",
+  behindState.players.find((pl) => pl.id === "P2").health === 100 &&
+  behindState.players.find((pl) => pl.id === "P3").health === 100);
+
+// Collinear: P2 near (4 m) and P3 far (9 m) on the same ray; only
+// the nearest takes damage.
+d2.send({ type: "pose", pos: [0, 1.5, -4], yaw: Math.PI, aim: [0, 0, 1] });
+d3.send({ type: "pose", pos: [0, 1.5, -9], yaw: Math.PI, aim: [0, 0, 1] });
+await d1.waitFor("state", 4000, (m) =>
+  m.players?.find((pl) => pl.id === "P2")?.pos?.[2] === -4 &&
+  m.players?.find((pl) => pl.id === "P3")?.pos?.[2] === -9);
+await sleep(Math.max(0, 550 - (Date.now() - behindShotAt)));
+d1.queue = [];
+d1.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+const collinearHit = await d1.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P1");
+check("collinear opponents: nearest P2 hit 100 -> 82, damage 18",
+  collinearHit.target_id === "P2" && collinearHit.damage === 18 &&
+  collinearHit.target_health === 82);
+const collinearState = await d1.waitFor("state", 4000, (m) =>
+  m.players?.find((pl) => pl.id === "P1")?.ammo === 10);
+check("collinear: farther P3 untouched hp 100, ammo spent",
+  collinearState.players.find((pl) => pl.id === "P3").health === 100 &&
+  collinearState.players.find((pl) => pl.id === "P2").health === 82);
+
+// Loot behind: loot-1 medkit at [0,0.2,3]; P1 stands 1 m away (well
+// inside pickup range) facing away, so the aim check is what fails.
+await sleep(60);
+d1.send({ type: "pose", pos: [0, 1.5, 4], yaw: 0, aim: [0, 0, 1] });
+await sleep(60);
+d1.send({ type: "pickup", loot_id: "loot-1" });
+const lootBehind = await d1.waitFor("pickup_result");
+check("loot behind player (in range, facing away) -> not_aiming",
+  lootBehind.ok === false && lootBehind.reason === "not_aiming");
+d1.queue = d1.queue.filter((m) => m.type !== "state");
+const lootState = await d1.waitFor("state", 4000);
+check("loot-1 still active after not_aiming",
+  lootState.loot?.some((l) => l.id === "loot-1" && l.type === "medkit"));
+// Aim down at the same loot: aim check passes (full_hp because P1 is
+// unhurt; successful aim-down medkit/weapon pickups are covered in
+// the FFA scenario above).
+await sleep(60);
+d1.send({ type: "pose", pos: [0, 1.5, 4], yaw: 0, aim: [0, -1.3, -1] });
+await sleep(60);
+d1.send({ type: "pickup", loot_id: "loot-1" });
+const lootAimDown = await d1.waitFor("pickup_result");
+check("aim down at loot-1 passes aim check -> full_hp, loot kept",
+  lootAimDown.ok === false && lootAimDown.reason === "full_hp");
+d1.close(); d2.close(); d3.close();
+
 // --- Phase 2: room_full at 9th player + host force-start --------------------
 const host9 = new Client("host9");
 await host9.opened;
@@ -517,6 +598,271 @@ const forced = await host9.waitFor("match_start");
 check("host force-start with 8 players, none ready", forced.round === 1);
 host9.close();
 for (const cl of joiners) cl.close();
+
+// --- Mode VS: 2v2, buy phase, rounds to 4 -----------------------------------
+const v1 = new Client("v1"), v2 = new Client("v2"), v3 = new Client("v3"), v4 = new Client("v4");
+const vsClients = [v1, v2, v3, v4];
+await Promise.all(vsClients.map((cl) => cl.opened));
+v1.send({ type: "create_room", name: "V1", mode: "vs" });
+const createdVs = await v1.waitFor("room_created");
+check("VS create_room -> mode vs, team A, money 0 in lobby, VS spawn + config",
+  createdVs.mode === "vs" && createdVs.team === "A" &&
+  createdVs.players[0].team === "A" && createdVs.players[0].money === 0 &&
+  createdVs.players[0].armor === 0 && createdVs.players[0].medkits === 0 &&
+  JSON.stringify(createdVs.spawn_position) === JSON.stringify([-6, 1.5, -4.5]) &&
+  createdVs.config?.vs?.rounds_to_win === 4 &&
+  createdVs.config?.vs?.round_duration_sec === 100 &&
+  createdVs.config?.vs?.buy_ms === 15000 &&
+  createdVs.config?.vs?.start_money === 800 &&
+  createdVs.config?.vs?.prices?.sniper === 2000 &&
+  createdVs.config?.vs?.prices?.medkit === 300 &&
+  createdVs.config?.vs?.max_team === 4,
+  `room=${createdVs.room}`);
+
+const vsJoins = [
+  [v2, "P2", "B", [6, 1.5, -4.5]],
+  [v3, "P3", "A", [-6, 1.5, -1.5]],
+  [v4, "P4", "B", [6, 1.5, -1.5]],
+];
+for (const [cl, pid, team, spawn] of vsJoins) {
+  cl.send({ type: "join_room", room: createdVs.room, name: pid });
+  const j = await cl.waitFor("joined");
+  check(`VS join ${pid} auto-balance team ${team} spawn ${spawn}`,
+    j.player_id === pid && j.mode === "vs" && j.team === team &&
+    JSON.stringify(j.spawn_position) === JSON.stringify(spawn));
+  const pj = await v1.waitFor("player_joined", 8000, (m) => m.player_id === pid);
+  check(`player_joined ${pid} includes team ${team}`, pj.team === team);
+}
+
+// switch_team: invalid, success (spawn updates), switch back.
+v3.send({ type: "switch_team", team: "C" });
+const badTeam = await v3.waitFor("error", 8000, (m) => m.code === "invalid_team");
+check("switch_team C -> invalid_team", !!badTeam);
+v3.queue = [];
+v3.send({ type: "switch_team", team: "B" });
+const switched = await v3.waitFor("state", 4000, (m) =>
+  m.players?.find((pl) => pl.id === "P3")?.team === "B");
+check("P3 switch to B -> team B spawn [6,1.5,1.5]",
+  JSON.stringify(switched.players.find((pl) => pl.id === "P3").spawn_position) ===
+  JSON.stringify([6, 1.5, 1.5]));
+v3.queue = [];
+v3.send({ type: "switch_team", team: "A" });
+const switchedBack = await v3.waitFor("state", 4000, (m) =>
+  m.players?.find((pl) => pl.id === "P3")?.team === "A");
+check("P3 switch back to A -> spawn [-6,1.5,-1.5]",
+  JSON.stringify(switchedBack.players.find((pl) => pl.id === "P3").spawn_position) ===
+  JSON.stringify([-6, 1.5, -1.5]));
+
+v1.send({ type: "select_weapon", weapon: "sniper" });
+const vsLocked = await v1.waitFor("error", 8000, (m) => m.code === "weapon_locked");
+check("VS select_weapon in lobby -> weapon_locked", !!vsLocked);
+
+// Arena sync gate, then host force-start (nobody ready) -> buy phase.
+v1.send({ type: "sync_arena", role: "host", yaw: -Math.PI / 2, pos: [-6, 1.5, -4.5] });
+v2.send({ type: "sync_arena", role: "guest", yaw: Math.PI / 2, pos: [6, 1.5, -4.5] });
+await v1.waitFor("arena_sync");
+v1.send({ type: "start_match" });
+const buyPhase1 = await v1.waitFor("buy_phase", 8000, (m) => m.round === 1);
+check("VS start -> buy_phase round 1, 15000ms, score 0-0, mode vs",
+  buyPhase1.ends_in_ms === 15000 && buyPhase1.mode === "vs" &&
+  buyPhase1.team_score?.A === 0 && buyPhase1.team_score?.B === 0);
+const buyState1 = await v1.waitFor("state", 4000, (m) =>
+  m.phase === "buy" && m.round === 1 &&
+  m.players?.every((pl) => pl.money === 800));
+check("buy state: mode vs, money 800 each, loot [], buy_time_left_ms ticking",
+  buyState1.mode === "vs" && buyState1.loot?.length === 0 &&
+  buyState1.buy_time_left_ms > 0 && buyState1.buy_time_left_ms <= 15000 &&
+  buyState1.team_score?.A === 0 && buyState1.team_score?.B === 0);
+
+// Buy: medkit ok (800 -> 500), sniper too expensive, ammo already full.
+v1.send({ type: "buy", item: "medkit" });
+const buyMedkit = await v1.waitFor("buy_result", 4000, (m) => m.item === "medkit");
+check("buy medkit -> ok, money 500, medkits 1",
+  buyMedkit.ok === true && buyMedkit.money === 500 && buyMedkit.medkits === 1);
+v1.send({ type: "buy", item: "sniper" });
+const buySniper = await v1.waitFor("buy_result", 4000, (m) => m.item === "sniper");
+check("buy sniper with 500 -> insufficient_funds, money unchanged",
+  buySniper.ok === false && buySniper.reason === "insufficient_funds" && buySniper.money === 500);
+v1.send({ type: "buy", item: "ammo" });
+const buyAmmo = await v1.waitFor("buy_result", 4000, (m) => m.item === "ammo");
+check("buy ammo at full mag -> ammo_full",
+  buyAmmo.ok === false && buyAmmo.reason === "ammo_full");
+v1.send({ type: "buy", item: "railgun" });
+const buyBad = await v1.waitFor("buy_result", 4000, (m) => m.item === "railgun");
+check("buy railgun -> invalid_item", buyBad.ok === false && buyBad.reason === "invalid_item");
+v1.send({ type: "use_medkit" });
+const medkitFull = await v1.waitFor("medkit_result");
+check("use_medkit at full HP -> full_hp, medkit kept",
+  medkitFull.ok === false && medkitFull.reason === "full_hp" && medkitFull.medkits === 1);
+v3.send({ type: "switch_team", team: "B" });
+const teamLocked = await v3.waitFor("error", 8000, (m) => m.code === "team_locked");
+check("switch_team during buy -> team_locked", !!teamLocked);
+
+// Helpers for the four rounds. Positions come from the playing state;
+// headshots aim 0.3 m above centre (36 dmg at ~12 m, inside tolerance).
+const vsLastShotAt = new Map();
+async function vsShoot(client, shooterId, origin, targetId, targetPos, headshot = true) {
+  const wait = 520 - (Date.now() - (vsLastShotAt.get(shooterId) ?? 0));
+  if (wait > 0) await sleep(wait);
+  client.queue = [];
+  vsLastShotAt.set(shooterId, Date.now());
+  client.send({
+    type: "fire",
+    origin,
+    direction: [
+      targetPos[0] - origin[0],
+      headshot ? 0.3 : 0,
+      targetPos[2] - origin[2],
+    ],
+  });
+  return client.waitFor("hit_confirmed", 8000, (m) => m.shooter === shooterId);
+}
+async function vsBuyDoneAndPlay(round) {
+  for (const cl of vsClients) cl.send({ type: "buy_done" });
+  const start = await v1.waitFor("match_start", 8000, (m) => m.round === round);
+  check(`round ${round} match_start after all buy_done (mode vs, 3000ms)`,
+    start.mode === "vs" && start.starts_in_ms === 3000 &&
+    start.team_score?.A === round - 1 && start.team_score?.B === 0);
+  for (const cl of vsClients) cl.queue = [];
+  const live = await v1.waitFor("state", 8000, (m) =>
+    m.phase === "playing" && m.round === round);
+  check(`round ${round} playing: time_left ~100s, loot [], buy_time_left 0`,
+    live.time_left_ms > 90_000 && live.time_left_ms <= 100_000 &&
+    live.loot?.length === 0 && live.buy_time_left_ms === 0);
+  return new Map(live.players.map((pl) => [pl.id, pl.pos]));
+}
+async function vsKillBothEnemies(round, pos) {
+  for (const targetId of ["P2", "P4"]) {
+    let hit = null;
+    for (let i = 0; i < 3; i++) {
+      hit = await vsShoot(v1, "P1", pos.get("P1"), targetId, pos.get(targetId));
+    }
+    check(`round ${round} P1 headshots ${targetId} x3 -> killed, damage 36`,
+      hit.target_id === targetId && hit.damage === 36 &&
+      hit.headshot === true && hit.killed === true && hit.target_health === 0);
+  }
+}
+
+// Round 1: teammate blocks shot to enemy, friendly fire, no-loot
+// pickup, then wipe team B. P1 ammo: block 12->11, friendly 11->10.
+const pos1 = await vsBuyDoneAndPlay(1);
+// Detection: teammate P3 poses collinear between P1 [-6,1.5,-4.5] and
+// enemy P2 [6,1.5,-4.5]. Nearest player in the cone is the teammate,
+// so the shot must be blocked, not pass through to the enemy.
+v3.send({ type: "pose", pos: [0, 1.5, -4.5], yaw: 0, aim: [1, 0, 0] });
+await v1.waitFor("state", 4000, (m) => {
+  const p3 = m.players?.find((pl) => pl.id === "P3");
+  return p3?.pos?.[0] === 0 && p3?.pos?.[2] === -4.5;
+});
+v1.queue = [];
+const blockShotAt = Date.now();
+vsLastShotAt.set("P1", blockShotAt);
+v1.send({ type: "fire", origin: pos1.get("P1"), direction: [1, 0, 0] });
+const blocked = await v1.waitFor("hit_rejected");
+check("VS teammate collinear in front of enemy blocks shot -> friendly_fire",
+  blocked.reason === "friendly_fire");
+const afterBlock = await v1.waitFor("state", 4000, (m) =>
+  m.phase === "playing" && m.round === 1 &&
+  m.players?.find((pl) => pl.id === "P1")?.ammo === 11);
+check("blocked shot spent ammo, enemy P2 and teammate P3 hp 100",
+  afterBlock.players.find((pl) => pl.id === "P2").health === 100 &&
+  afterBlock.players.find((pl) => pl.id === "P3").health === 100);
+// P3 back to spawn, then the plain friendly-fire shot at P3.
+await sleep(60);
+v3.send({ type: "pose", pos: pos1.get("P3"), yaw: 0, aim: [1, 0, 0] });
+await v1.waitFor("state", 4000, (m) => {
+  const p3 = m.players?.find((pl) => pl.id === "P3");
+  return p3?.pos?.[0] === -6 && p3?.pos?.[2] === -1.5;
+});
+await sleep(Math.max(0, 550 - (Date.now() - blockShotAt)));
+v1.queue = [];
+vsLastShotAt.set("P1", Date.now());
+v1.send({
+  type: "fire",
+  origin: pos1.get("P1"),
+  direction: [pos1.get("P3")[0] - pos1.get("P1")[0], 0, pos1.get("P3")[2] - pos1.get("P1")[2]],
+});
+const friendly = await v1.waitFor("hit_rejected");
+check("P1 shoots teammate P3 -> friendly_fire", friendly.reason === "friendly_fire");
+const afterFriendly = await v1.waitFor("state", 4000, (m) =>
+  m.phase === "playing" && m.round === 1 &&
+  m.players?.find((pl) => pl.id === "P1")?.ammo === 10);
+check("friendly fire spent ammo, P3 hp unchanged 100",
+  afterFriendly.players.find((pl) => pl.id === "P3").health === 100);
+v1.send({ type: "pickup", loot_id: "loot-1" });
+const noLoot = await v1.waitFor("pickup_result");
+check("VS pickup -> no_loot", noLoot.ok === false && noLoot.reason === "no_loot");
+await vsKillBothEnemies(1, pos1);
+const roundEnd1 = await v1.waitFor("round_end", 8000, (m) => m.round === 1);
+check("round_end 1: winner A, team_wipe, score 1-0",
+  roundEnd1.winner_team === "A" && roundEnd1.reason === "team_wipe" &&
+  roundEnd1.team_score?.A === 1 && roundEnd1.team_score?.B === 0);
+const buyPhase2 = await v1.waitFor("buy_phase", 8000, (m) => m.round === 2);
+check("buy_phase round 2 after round_end", buyPhase2.ends_in_ms === 15000);
+// Money: P1 500 + 2 kill rewards (600) + win 1400 = 2500; P3 800+1400;
+// losers 800+900 = 1700.
+const buyState2 = await v1.waitFor("state", 4000, (m) =>
+  m.phase === "buy" && m.round === 2 &&
+  m.players?.find((pl) => pl.id === "P1")?.money === 2500);
+const moneyOf = (st, id) => st.players.find((pl) => pl.id === id).money;
+check("round 2 money: P1 2500, P3 2200, losers P2/P4 1700, hp reset",
+  moneyOf(buyState2, "P3") === 2200 && moneyOf(buyState2, "P2") === 1700 &&
+  moneyOf(buyState2, "P4") === 1700 &&
+  buyState2.players.every((pl) => pl.health === 100 && pl.alive === true));
+
+// Rounds 2-4: same wipe each round; round 2 medkit heal, round 3 armor.
+for (let round = 2; round <= 4; round++) {
+  if (round === 3) {
+    // P3 money: 2200 + win 1400 (round 2) = 3600; armor costs 600.
+    v3.send({ type: "buy", item: "armor" });
+    const buyArmor = await v3.waitFor("buy_result", 4000, (m) => m.item === "armor");
+    check("P3 buys armor round 3 -> ok, armor 50, money 3000",
+      buyArmor.ok === true && buyArmor.armor === 50 && buyArmor.money === 3000);
+  }
+  if (round === 4) {
+    v1.queue = [];
+    const buyState4 = await v1.waitFor("state", 4000, (m) =>
+      m.phase === "buy" && m.round === 4);
+    check("survivor P3 keeps armor 32 into round 4; dead P2 back to pistol/armor 0",
+      buyState4.players.find((pl) => pl.id === "P3").armor === 32 &&
+      buyState4.players.find((pl) => pl.id === "P2").weapon === "pistol" &&
+      buyState4.players.find((pl) => pl.id === "P2").armor === 0);
+  }
+  const pos = await vsBuyDoneAndPlay(round);
+  if (round === 2) {
+    const hurt = await vsShoot(v2, "P2", pos.get("P2"), "P1", pos.get("P1"), false);
+    check("round 2 P2 body-hits P1 100 -> 82 (armor_damage 0)",
+      hurt.damage === 18 && hurt.armor_damage === 0 && hurt.hp_damage === 18 &&
+      hurt.target_health === 82 && hurt.target_armor === 0);
+    v1.queue = [];
+    v1.send({ type: "use_medkit" });
+    const healed = await v1.waitFor("medkit_result");
+    check("use_medkit 82 -> 100 (cap), medkits 0",
+      healed.ok === true && healed.hp === 100 && healed.medkits === 0);
+  }
+  if (round === 3) {
+    const armored = await vsShoot(v2, "P2", pos.get("P2"), "P3", pos.get("P3"), false);
+    check("armor absorbs hit: armor_damage 18, hp_damage 0, target_armor 32, hp 100",
+      armored.damage === 18 && armored.armor_damage === 18 &&
+      armored.hp_damage === 0 && armored.target_armor === 32 &&
+      armored.target_health === 100);
+  }
+  await vsKillBothEnemies(round, pos);
+  const roundEnd = await v1.waitFor("round_end", 8000, (m) => m.round === round);
+  check(`round_end ${round}: winner A, score ${round}-0`,
+    roundEnd.winner_team === "A" && roundEnd.reason === "team_wipe" &&
+    roundEnd.team_score?.A === round && roundEnd.team_score?.B === 0);
+  if (round < 4) {
+    const nextBuy = await v1.waitFor("buy_phase", 8000, (m) => m.round === round + 1);
+    check(`buy_phase round ${round + 1}`, nextBuy.mode === "vs");
+  }
+}
+const vsEnd = await v1.waitFor("match_end", 8000, (m) => m.mode === "vs");
+check("match_end: winner_team A, winner_id null, reason rounds, score 4-0",
+  vsEnd.winner_team === "A" && vsEnd.winner_id === null &&
+  vsEnd.reason === "rounds" && vsEnd.team_score?.A === 4 &&
+  vsEnd.team_score?.B === 0 && vsEnd.standings?.length === 4);
+for (const cl of vsClients) cl.close();
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

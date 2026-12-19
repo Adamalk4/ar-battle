@@ -38,6 +38,48 @@ pub struct MatchConfig {
     pub max_players: usize,
     pub weapons: WeaponsConfig,
     pub loot: LootConfig,
+    /// Mode VS (team rounds + buy phase) rules, sent as `config.vs`.
+    pub vs: VsConfig,
+}
+
+/// Mode VS rules. Serialised in `config.vs` exactly as the Cloudflare
+/// server sends them; clients read prices/rewards from here.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct VsConfig {
+    pub rounds_to_win: i32,
+    pub round_duration_sec: u32,
+    pub buy_ms: u64,
+    pub start_money: i32,
+    pub kill_reward: i32,
+    pub win_reward: i32,
+    pub loss_reward: i32,
+    pub prices: VsPrices,
+    pub armor_pool: i32,
+    pub medkit_heal: i32,
+    pub max_team: usize,
+    pub max_medkits: i32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct VsPrices {
+    pub smg: i32,
+    pub sniper: i32,
+    pub medkit: i32,
+    pub armor: i32,
+    pub ammo: i32,
+}
+
+impl VsPrices {
+    pub fn get(&self, item: &str) -> Option<i32> {
+        match item {
+            "smg" => Some(self.smg),
+            "sniper" => Some(self.sniper),
+            "medkit" => Some(self.medkit),
+            "armor" => Some(self.armor),
+            "ammo" => Some(self.ammo),
+            _ => None,
+        }
+    }
 }
 
 /// Per-weapon stats, sent to clients in `config.weapons`.
@@ -136,6 +178,23 @@ pub fn aim_from_yaw(yaw: f32) -> Vec3 {
     [-yaw.sin(), 0.0, -yaw.cos()]
 }
 
+/// Mode VS spawn: team A on the -X side facing +X, team B mirrored.
+/// `slot` is the player's index within their team (0..4).
+pub fn vs_spawn_point(team: &str, slot: usize) -> Vec3 {
+    const Z_SLOTS: [f32; 4] = [-4.5, -1.5, 1.5, 4.5];
+    let x = if team == "B" { 6.0 } else { -6.0 };
+    [x, 1.5, Z_SLOTS[slot.min(Z_SLOTS.len() - 1)]]
+}
+
+/// Mode VS spawn yaw: A faces +X (yaw -PI/2), B faces -X (yaw PI/2).
+pub fn vs_spawn_yaw(team: &str) -> f32 {
+    if team == "B" {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        -std::f32::consts::FRAC_PI_2
+    }
+}
+
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
@@ -179,6 +238,26 @@ impl Default for MatchConfig {
                 pickup_angle_rad: 0.35,
                 medkit_heal: 40,
             },
+            vs: VsConfig {
+                rounds_to_win: 4,
+                round_duration_sec: 100,
+                buy_ms: 15_000,
+                start_money: 800,
+                kill_reward: 300,
+                win_reward: 1_400,
+                loss_reward: 900,
+                prices: VsPrices {
+                    smg: 1_200,
+                    sniper: 2_000,
+                    medkit: 300,
+                    armor: 600,
+                    ammo: 200,
+                },
+                armor_pool: 50,
+                medkit_heal: 50,
+                max_team: 4,
+                max_medkits: 3,
+            },
         }
     }
 }
@@ -193,6 +272,8 @@ impl MatchConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchPhase {
     Lobby,
+    /// Mode VS buy phase before each round's countdown.
+    Buy,
     Countdown,
     Playing,
     Ended,
@@ -216,6 +297,16 @@ pub struct PlayerSlot {
     pub yaw: f32,
     pub aim: Vec3,
     pub spawn_index: usize,
+    /// Current spawn point (FFA ring or VS team side), sent as
+    /// `spawn_position` so clients can place the player at round start.
+    pub spawn_pos: Vec3,
+    /// Mode VS team: "A" or "B". None in FFA rooms.
+    pub team: Option<String>,
+    /// Mode VS economy / inventory (all zero in FFA).
+    pub money: i32,
+    pub armor: i32,
+    pub medkits: i32,
+    pub buy_done: bool,
     pub sync_pos: Option<Vec3>,
     pub sync_yaw: Option<f32>,
     /// Recent pickup attempt times, for the 5/s pickup cap.
@@ -257,6 +348,12 @@ impl PlayerSlot {
             yaw: spawn_yaw(spawn_index),
             aim: aim_from_yaw(spawn_yaw(spawn_index)),
             spawn_index,
+            spawn_pos: spawn_point(spawn_index),
+            team: None,
+            money: 0,
+            armor: 0,
+            medkits: 0,
+            buy_done: false,
             sync_pos: None,
             sync_yaw: None,
             pickup_times: Vec::new(),
@@ -293,10 +390,45 @@ impl PlayerSlot {
             "down": self.down,
             "alive": !self.down && self.health > 0,
             "weapon": self.weapon,
-            "spawn_position": spawn_point(self.spawn_index),
+            "spawn_position": self.spawn_pos,
             "ammo": self.ammo,
             "reloading": self.is_reloading(),
+            "team": self.team,
+            "money": self.money,
+            "armor": self.armor,
+            "medkits": self.medkits,
+            "buy_done": self.buy_done,
         })
+    }
+
+    /// Places the player at their FFA ring spawn (position, yaw, aim).
+    pub fn apply_ffa_spawn(&mut self, spawn_index: usize) {
+        self.spawn_index = spawn_index;
+        self.spawn_pos = spawn_point(spawn_index);
+        self.position = self.spawn_pos;
+        self.yaw = spawn_yaw(spawn_index);
+        self.aim = aim_from_yaw(self.yaw);
+    }
+
+    /// Places the player at their Mode VS team spawn. `slot` is the index
+    /// within the team; the teams face each other across the arena.
+    pub fn apply_vs_spawn(&mut self, slot: usize) {
+        let team = self.team.clone().unwrap_or_else(|| "A".to_string());
+        self.spawn_pos = vs_spawn_point(&team, slot);
+        self.position = self.spawn_pos;
+        self.yaw = vs_spawn_yaw(&team);
+        self.aim = aim_from_yaw(self.yaw);
+    }
+
+    /// Applies damage with armor absorbing first (Mode VS; armor is 0 in
+    /// FFA so this is a plain health subtraction there). Returns
+    /// (armor_damage, hp_damage).
+    pub fn apply_damage(&mut self, damage: i32) -> (i32, i32) {
+        let armor_damage = self.armor.min(damage).max(0);
+        self.armor -= armor_damage;
+        let hp_damage = damage - armor_damage;
+        self.health = (self.health - hp_damage).max(0);
+        (armor_damage, hp_damage)
     }
 
     /// Match-start reset: keeps the lobby-selected weapon.
@@ -314,14 +446,20 @@ impl PlayerSlot {
             .map(|w| w.mag_size)
             .unwrap_or(config.mag_size);
         self.reload_ends_at = None;
-        self.position = spawn_point(self.spawn_index);
+        self.buy_done = false;
+        self.spawn_pos = spawn_point(self.spawn_index);
+        self.position = self.spawn_pos;
         self.yaw = spawn_yaw(self.spawn_index);
         self.aim = aim_from_yaw(self.yaw);
     }
 
-    /// Rematch reset back to lobby defaults (pistol, full mag).
+    /// Rematch reset back to lobby defaults (pistol, full mag). Mode VS
+    /// economy/inventory resets too; the team assignment stays.
     pub fn reset_for_rematch(&mut self, config: &MatchConfig) {
         self.weapon = "pistol".to_string();
+        self.money = 0;
+        self.armor = 0;
+        self.medkits = 0;
         self.reset_for_match(config);
     }
 
@@ -347,19 +485,28 @@ impl PlayerSlot {
     }
 }
 
-/// An FFA room for up to `config.max_players` (8) players.
+/// A room for up to `config.max_players` (8) players, FFA or Mode VS.
 /// `players[0]` is the host; array order is join order.
 pub struct Room {
     pub code: String,
+    /// "ffa" or "vs", fixed at creation.
+    pub mode: String,
     pub players: Vec<PlayerSlot>,
     pub loot: Vec<LootItem>,
     pub config: MatchConfig,
     pub phase: MatchPhase,
     pub round: u32,
+    /// Mode VS rounds won per team (zero in FFA).
+    pub team_score_a: i32,
+    pub team_score_b: i32,
     pub time_left_ms: i64,
-    /// Wall-clock match end; time_left_ms is derived from this each tick
-    /// (no decrement drift).
+    /// Wall-clock match/round end; time_left_ms is derived from this each
+    /// tick (no decrement drift).
     pub match_ends_at: Option<Instant>,
+    /// Mode VS buy phase deadline.
+    pub buy_ends_at: Option<Instant>,
+    /// Countdown deadline; the tick flips to Playing when it passes.
+    pub countdown_ends_at: Option<Instant>,
     /// Arena sync poses, filled by `sync_arena` from each device.
     pub host_yaw: Option<f32>,
     pub host_pos: Option<Vec3>,
@@ -375,18 +522,28 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn new(code: String, config: MatchConfig) -> Self {
-        let time_left_ms = config.match_duration_sec as i64 * 1000;
+    pub fn new(code: String, config: MatchConfig, mode: &str) -> Self {
+        let mode = if mode == "vs" { "vs" } else { "ffa" }.to_string();
+        let time_left_ms = if mode == "vs" {
+            config.vs.round_duration_sec as i64 * 1000
+        } else {
+            config.match_duration_sec as i64 * 1000
+        };
         Self {
             code,
+            mode,
             players: Vec::new(),
             loot: Vec::new(),
             config,
             phase: MatchPhase::Lobby,
             // Starts at 0; the first `start_match` increments it to round 1.
             round: 0,
+            team_score_a: 0,
+            team_score_b: 0,
             time_left_ms,
             match_ends_at: None,
+            buy_ends_at: None,
+            countdown_ends_at: None,
             host_yaw: None,
             host_pos: None,
             guest_yaw: None,
@@ -394,6 +551,56 @@ impl Room {
             arena_synced: false,
             rematch_votes: HashMap::new(),
             created_at: Instant::now(),
+        }
+    }
+
+    pub fn is_vs(&self) -> bool {
+        self.mode == "vs"
+    }
+
+    /// True during buy/countdown/playing (a match is under way).
+    pub fn is_live(&self) -> bool {
+        matches!(
+            self.phase,
+            MatchPhase::Buy | MatchPhase::Countdown | MatchPhase::Playing
+        )
+    }
+
+    pub fn team_count(&self, team: &str) -> usize {
+        self.players.iter().filter(|p| p.team.as_deref() == Some(team)).count()
+    }
+
+    pub fn team_alive_count(&self, team: &str) -> usize {
+        self.players
+            .iter()
+            .filter(|p| p.team.as_deref() == Some(team) && !p.down && p.health > 0)
+            .count()
+    }
+
+    pub fn team_score(&self, team: &str) -> i32 {
+        if team == "B" { self.team_score_b } else { self.team_score_a }
+    }
+
+    pub fn team_score_json(&self) -> serde_json::Value {
+        serde_json::json!({ "A": self.team_score_a, "B": self.team_score_b })
+    }
+
+    /// Reassigns every player's VS spawn by their index within their team
+    /// (join order) and moves them there. Lobby/round-start use only:
+    /// it teleports everyone to their spawn point.
+    pub fn refresh_vs_spawns(&mut self) {
+        let mut counts = (0usize, 0usize);
+        for slot in &mut self.players {
+            let index = if slot.team.as_deref() == Some("B") {
+                let i = counts.1;
+                counts.1 += 1;
+                i
+            } else {
+                let i = counts.0;
+                counts.0 += 1;
+                i
+            };
+            slot.apply_vs_spawn(index);
         }
     }
 

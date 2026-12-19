@@ -8,8 +8,7 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
 import com.arbattle.game.render.SceneProjection
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.atan2
 
 /**
  * Canvas overlay for everything the GL layer cannot label: opponent markers
@@ -92,24 +91,40 @@ class OpponentOverlayView @JvmOverloads constructor(
         }
 
         // Opponents: marker ring + name + HP bar when on screen.
+        // VS teammates are blue with name + HP; enemies stay red.
         var nearestOffScreen: com.arbattle.game.render.ProjectedOpponent? = null
         for (opp in data.opponents) {
             if (!opp.onScreen) {
-                if (nearestOffScreen == null || opp.distanceM < nearestOffScreen.distanceM) {
+                // Edge arrows point at enemies only; teammates are in the HUD list.
+                if (!opp.isTeammate &&
+                    (nearestOffScreen == null || opp.distanceM < nearestOffScreen.distanceM)
+                ) {
                     nearestOffScreen = opp
                 }
                 continue
             }
             val r = 20f * density
-            stroke.color = Color.rgb(255, 59, 48)
+            val markerColor = if (opp.isTeammate) {
+                Color.rgb(64, 156, 255)
+            } else {
+                Color.rgb(255, 59, 48)
+            }
+            stroke.color = markerColor
             stroke.strokeWidth = 3f * density
             canvas.drawCircle(opp.screenX, opp.screenY, r, stroke)
-            fill.color = Color.argb(120, 255, 59, 48)
+            fill.color = Color.argb(
+                120,
+                Color.red(markerColor), Color.green(markerColor), Color.blue(markerColor)
+            )
             canvas.drawCircle(opp.screenX, opp.screenY, 4f * density, fill)
-            text.color = Color.WHITE
+            text.color = if (opp.isTeammate) Color.rgb(140, 200, 255) else Color.WHITE
             text.textSize = 12f * density
             canvas.drawText(
-                "${opp.name} ${"%.0f".format(opp.distanceM)}m",
+                if (opp.isTeammate) {
+                    "♥ ${opp.name} ${opp.health}HP"
+                } else {
+                    "${opp.name} ${"%.0f".format(opp.distanceM)}m"
+                },
                 opp.screenX, opp.screenY - r - 16f * density, text
             )
             // HP bar.
@@ -129,26 +144,34 @@ class OpponentOverlayView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, 3f * density, 3f * density, fill)
         }
 
-        // Edge arrows for off-screen opponents; nearest is big/red, rest small.
+        // Edge arrows for off-screen enemies; nearest is big/red, rest small.
         for (opp in data.opponents) {
-            if (opp.onScreen) continue
+            if (opp.onScreen || opp.isTeammate) continue
             val nearest = opp === nearestOffScreen
-            drawEdgeArrow(canvas, opp.bearingRad, nearest, density)
+            drawEdgeArrow(canvas, opp.arrowDirX, opp.arrowDirY, nearest, density)
         }
     }
 
-    private fun drawEdgeArrow(canvas: Canvas, bearingRad: Float, nearest: Boolean, density: Float) {
+    private fun drawEdgeArrow(
+        canvas: Canvas,
+        dirX: Float,
+        dirY: Float,
+        nearest: Boolean,
+        density: Float
+    ) {
         val cx = width / 2f
         val cy = height / 2f
         val radiusX = width / 2f - 44f * density
         val radiusY = height / 2f - 44f * density
-        // bearing: 0 ahead (top), positive = opponent to the left.
-        val x = cx - sin(bearingRad) * radiusX
-        val y = cy - cos(bearingRad) * radiusY
+        // dir is a screen-space unit vector (x right, y down) from
+        // GameManager: it carries pitch, so below-FOV enemies arrow down.
+        val x = cx + dirX * radiusX
+        val y = cy + dirY * radiusY
         val size = (if (nearest) 20f else 12f) * density
         canvas.save()
         canvas.translate(x, y)
-        canvas.rotate(-Math.toDegrees(bearingRad.toDouble()).toFloat())
+        // Arrow path points up; rotate clockwise from up toward dir.
+        canvas.rotate(Math.toDegrees(atan2(dirX, -dirY).toDouble()).toFloat())
         fill.color = if (nearest) Color.rgb(255, 59, 48) else Color.argb(190, 255, 120, 110)
         arrowPath.reset()
         val path = arrowPath.apply {

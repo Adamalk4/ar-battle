@@ -9,7 +9,18 @@ data class ProjectedOpponent(
     val onScreen: Boolean,
     /** Bearing relative to aim: 0 ahead, positive = to the left. */
     val bearingRad: Float,
-    val distanceM: Float
+    val distanceM: Float,
+    /** VS teammate (blue marker, name + HP); false = enemy / FFA opponent. */
+    val isTeammate: Boolean = false,
+    /** Current HP for the teammate label; 0 when unknown. */
+    val health: Int = 0,
+    /**
+     * Edge-arrow direction in screen space (unit vector, x right, y down)
+     * for when this opponent is off-screen. Includes pitch, so an opponent
+     * below the FOV arrows down, not up. Default points up.
+     */
+    val arrowDirX: Float = 0f,
+    val arrowDirY: Float = -1f
 )
 
 /** One loot item projected to screen space for the canvas overlay. */

@@ -63,6 +63,21 @@ class MatchManager(private val scope: CoroutineScope) {
 
         data object RoundEnded : Event()
         data object ArenaSynced : Event()
+
+        /** VS buy outcome for panel feedback. */
+        data class BuyResult(val ok: Boolean, val item: String, val reason: String?) : Event()
+
+        /** VS medkit outcome for HUD feedback. */
+        data class MedkitResult(val ok: Boolean, val reason: String?) : Event()
+
+        /** VS round finished: show the winner banner + updated team score. */
+        data class VsRoundEnd(
+            val winnerTeam: String?,
+            val reason: String,
+            val round: Int,
+            val teamScoreA: Int,
+            val teamScoreB: Int
+        ) : Event()
     }
 
     private val _state = MutableStateFlow(MatchState.initial("P1", "Player"))
@@ -82,11 +97,16 @@ class MatchManager(private val scope: CoroutineScope) {
     /** Rebuilds derived fields (local/remote) from a roster. */
     private fun MatchState.withRoster(roster: List<PlayerState>): MatchState {
         val local = roster.firstOrNull { it.id == localPlayer.id } ?: localPlayer
-        val opponents = roster.filter { it.id != local.id }
-        // remotePlayer = nearest living opponent (aim/damage fallback), else first.
-        val nearest = opponents.filter { !it.isDown && it.isConnected }
+        val others = roster.filter { it.id != local.id }
+        // In VS the "remote player" (aim/damage fallback) is an enemy, never
+        // a teammate. FFA: everyone else is an enemy.
+        val foes = if (isVs) {
+            others.filter { it.team == null || it.team != local.team }
+        } else others
+        // remotePlayer = nearest living enemy (aim/damage fallback), else first.
+        val nearest = foes.filter { !it.isDown && it.isConnected }
             .minByOrNull { it.arenaPosition.distanceTo(local.arenaPosition) }
-            ?: opponents.firstOrNull()
+            ?: foes.firstOrNull()
         return copy(localPlayer = local, remotePlayer = nearest, allPlayers = roster)
     }
 
@@ -109,7 +129,17 @@ class MatchManager(private val scope: CoroutineScope) {
             ammo = dto.ammo ?: base.ammo,
             isReloading = dto.reloading ?: base.isReloading,
             weapon = dto.weapon ?: base.weapon,
-            isHost = dto.isHost || base.isHost
+            isHost = dto.isHost || base.isHost,
+            // VS fields are nullable on the wire: absent keeps local values,
+            // present (including team=null in FFA) is authoritative. Team is
+            // the exception — a switch must be able to move us, and FFA null
+            // is correct there, so always take the DTO team in VS-capable
+            // payloads; mergeDto only runs on server rosters anyway.
+            team = dto.team ?: base.team,
+            money = dto.money ?: base.money,
+            armor = dto.armor ?: base.armor,
+            medkits = dto.medkits ?: base.medkits,
+            buyDone = dto.buyDone ?: base.buyDone
         )
     }
 
@@ -124,18 +154,52 @@ class MatchManager(private val scope: CoroutineScope) {
         }
     }
 
-    fun applyRoomCreated(room: String, playerId: String, spawn: Vector3?) {
-        Logx.i(SCOPE, "room created: $room as $playerId spawn=$spawn")
+    fun applyRoomCreated(message: Protocol.ServerMessage.RoomCreated) {
+        Logx.i(
+            SCOPE,
+            "room created: ${message.room} as ${message.playerId} " +
+                "mode=${message.mode} spawn=${message.spawnPosition}"
+        )
         _state.update { current ->
-            val local = current.localPlayer.copy(
-                id = playerId,
+            var local = current.localPlayer.copy(
+                id = message.playerId,
                 isHost = true,
-                arenaPosition = spawn ?: current.localPlayer.arenaPosition
+                arenaPosition = message.spawnPosition ?: current.localPlayer.arenaPosition,
+                // Fresh room: VS economy starts clean until state confirms.
+                money = if (message.mode == Protocol.MODE_VS) Protocol.VS_START_MONEY else 0,
+                armor = 0,
+                medkits = 0,
+                buyDone = false,
+                team = if (message.mode == Protocol.MODE_VS) current.localPlayer.team else null
             )
-            current.copy(spawnPosition = spawn ?: current.spawnPosition)
-                .withRoster(listOf(local))
+            var roster = listOf(local)
+            for (dto in message.players) {
+                if (dto.id == message.playerId) {
+                    local = mergeDto(local, dto, message.config)
+                        .copy(isHost = true)
+                    roster = listOf(local)
+                } else {
+                    roster = roster + mergeDto(null, dto, message.config)
+                }
+            }
+            current.copy(
+                mode = message.mode,
+                teamScoreA = 0,
+                teamScoreB = 0,
+                winnerTeam = null,
+                buyEndsAtMs = 0L,
+                spawnPosition = message.spawnPosition ?: current.spawnPosition
+            ).withRoster(roster)
         }
-        _events.tryEmit(Event.Status("Room $room created. Share the code with your friends."))
+        _events.tryEmit(
+            Event.Status(
+                if (message.mode == Protocol.MODE_VS) {
+                    "Room VS ${message.room} dibuat. Share kodenya ke teman-teman!"
+                } else {
+                    "Room ${message.room} created. Share the code with your friends."
+                }
+            )
+        )
     }
 
     fun applyJoined(message: Protocol.ServerMessage.Joined) {
@@ -157,10 +221,20 @@ class MatchManager(private val scope: CoroutineScope) {
                     roster = roster + mergeDto(null, dto, message.config)
                 }
             }
-            current.copy(spawnPosition = message.spawnPosition ?: current.spawnPosition)
-                .withRoster(roster)
+            current.copy(
+                mode = message.mode,
+                spawnPosition = message.spawnPosition ?: current.spawnPosition
+            ).withRoster(roster)
         }
-        _events.tryEmit(Event.Status("Connected to room ${message.room}."))
+        _events.tryEmit(
+            Event.Status(
+                if (message.mode == Protocol.MODE_VS) {
+                    "Masuk room VS ${message.room}. Cek tim kamu di bawah!"
+                } else {
+                    "Connected to room ${message.room}."
+                }
+            )
+        )
     }
 
     fun applyConfig(config: GameConfig) {
@@ -247,14 +321,36 @@ class MatchManager(private val scope: CoroutineScope) {
         applyConfig(message.config)
         scoreSystem.reset()
         hitSystem.reset()
+        val vs = message.mode == Protocol.MODE_VS
         _state.update { current ->
+            // VS round 1 starts the economy fresh ($800, pistol, no
+            // armor/medkits) — unless the buy phase already ran before this
+            // match_start, in which case purchases must survive. Later
+            // rounds keep money/gear; server state confirms exact numbers.
+            val freshEconomy = vs && message.round <= 1 &&
+                current.phase != MatchPhase.BUY
             val roster = current.allPlayers.map { player ->
-                player.copy().also { it.resetForNewRound(message.config) }
+                val base = if (freshEconomy) {
+                    player.copy(
+                        weapon = "pistol",
+                        money = Protocol.VS_START_MONEY,
+                        armor = 0,
+                        medkits = 0
+                    )
+                } else player
+                base.copy().also { it.resetForNewRound(message.config) }
             }
             current.copy(
                 phase = MatchPhase.COUNTDOWN,
+                mode = message.mode,
                 round = message.round,
                 winnerId = null,
+                winnerTeam = null,
+                teamScoreA = message.teamScoreA
+                    ?: if (freshEconomy) 0 else current.teamScoreA,
+                teamScoreB = message.teamScoreB
+                    ?: if (freshEconomy) 0 else current.teamScoreB,
+                buyEndsAtMs = 0L,
                 timeRemainingMs = message.config.matchDurationSec * 1000L,
                 respawnInMs = 0L,
                 loot = emptyList()
@@ -271,7 +367,13 @@ class MatchManager(private val scope: CoroutineScope) {
                 _events.tryEmit(Event.Countdown(step))
                 delay(1000L)
             }
-            _state.update { it.copy(phase = MatchPhase.PLAYING) }
+            // A VS buy_phase may have taken over during the countdown; only
+            // flip to PLAYING if we are still counting down.
+            _state.update { current ->
+                if (current.phase == MatchPhase.COUNTDOWN) {
+                    current.copy(phase = MatchPhase.PLAYING)
+                } else current
+            }
             Logx.i(SCOPE, "match started (round ${_state.value.round})")
         }
     }
@@ -293,12 +395,139 @@ class MatchManager(private val scope: CoroutineScope) {
             // broadcast pose origin does not stay at the old spawn.
             val ownSpawn = message.players
                 .firstOrNull { it.id == current.localPlayer.id }?.spawnPosition
+            val mode = message.mode ?: current.mode
+            // VS phase mirror: state is how the buy phase ends (all SIAP or
+            // timer out -> "playing"). FFA phases are left alone so the
+            // existing countdown flow is untouched.
+            val phase = if (mode == Protocol.MODE_VS) {
+                when (message.phase) {
+                    "buy" -> MatchPhase.BUY
+                    "playing" -> if (current.phase == MatchPhase.BUY ||
+                        current.phase == MatchPhase.COUNTDOWN ||
+                        current.phase == MatchPhase.ROUND_END
+                    ) MatchPhase.PLAYING else current.phase
+                    else -> current.phase
+                }
+            } else current.phase
+            if (phase == MatchPhase.PLAYING && current.phase != MatchPhase.PLAYING) {
+                countdownJob?.cancel()
+            }
             current.copy(
+                mode = mode,
+                phase = phase,
+                round = message.round ?: current.round,
+                teamScoreA = message.teamScoreA ?: current.teamScoreA,
+                teamScoreB = message.teamScoreB ?: current.teamScoreB,
+                buyEndsAtMs = when {
+                    phase != MatchPhase.BUY -> 0L
+                    message.buyTimeLeftMs != null ->
+                        System.currentTimeMillis() + message.buyTimeLeftMs
+                    else -> current.buyEndsAtMs
+                },
                 timeRemainingMs = message.timeRemainingMs,
-                loot = message.loot,
+                // VS has no ground loot; never render stale FFA loot there.
+                loot = if (mode == Protocol.MODE_VS) emptyList() else message.loot,
                 spawnPosition = ownSpawn ?: current.spawnPosition
             ).withRoster(roster)
         }
+    }
+
+    // ------------------------------------------------------------------ VS mode
+
+    /** VS buy phase opened: panel up, FIRE off, everyone back alive. */
+    fun applyBuyPhase(message: Protocol.ServerMessage.BuyPhase) {
+        countdownJob?.cancel()
+        _state.update { current ->
+            val roster = current.allPlayers.map { player ->
+                player.copy(
+                    health = current.config.maxHealth,
+                    isDown = false,
+                    buyDone = false,
+                    isReloading = false
+                )
+            }
+            current.copy(
+                mode = Protocol.MODE_VS,
+                phase = MatchPhase.BUY,
+                round = message.round,
+                teamScoreA = message.teamScoreA ?: current.teamScoreA,
+                teamScoreB = message.teamScoreB ?: current.teamScoreB,
+                buyEndsAtMs = System.currentTimeMillis() + message.endsInMs,
+                loot = emptyList()
+            ).withRoster(roster)
+        }
+        _events.tryEmit(Event.Status("Ronde ${message.round} — beli dulu, terus pencet SIAP!"))
+    }
+
+    /** VS buy outcome: mirror the confirmed economy, report to the panel. */
+    fun applyBuyResult(message: Protocol.ServerMessage.BuyResult) {
+        _state.update { current ->
+            val roster = current.allPlayers.map { player ->
+                if (player.id != current.localPlayer.id) player else player.copy(
+                    money = message.money ?: player.money,
+                    weapon = message.weapon ?: player.weapon,
+                    armor = message.armor ?: player.armor,
+                    medkits = message.medkits ?: player.medkits,
+                    ammo = message.ammo ?: player.ammo
+                )
+            }
+            current.withRoster(roster)
+        }
+        _events.tryEmit(Event.BuyResult(message.ok, message.item, message.reason))
+    }
+
+    /** Optimistic SIAP: the buy_done echo in state confirms it. */
+    fun applyLocalBuyDone() {
+        _state.update { current ->
+            current.withRoster(
+                current.allPlayers.map {
+                    if (it.id == current.localPlayer.id) it.copy(buyDone = true) else it
+                }
+            )
+        }
+    }
+
+    /** VS medkit outcome: mirror HP / remaining medkits. */
+    fun applyMedkitResult(message: Protocol.ServerMessage.MedkitResult) {
+        _state.update { current ->
+            val roster = current.allPlayers.map { player ->
+                if (player.id != current.localPlayer.id) player else player.copy(
+                    health = message.hp ?: player.health,
+                    isDown = if (message.hp != null) message.hp <= 0 else player.isDown,
+                    medkits = message.medkits ?: player.medkits
+                )
+            }
+            current.withRoster(roster)
+        }
+        _events.tryEmit(Event.MedkitResult(message.ok, message.reason))
+    }
+
+    /** VS round finished: banner + score; buy phase or match_end follows. */
+    fun applyRoundEnd(message: Protocol.ServerMessage.RoundEnd) {
+        countdownJob?.cancel()
+        var scoreA = 0
+        var scoreB = 0
+        _state.update { current ->
+            scoreA = message.teamScoreA ?: current.teamScoreA
+            scoreB = message.teamScoreB ?: current.teamScoreB
+            current.copy(
+                mode = Protocol.MODE_VS,
+                phase = MatchPhase.ROUND_END,
+                round = message.round,
+                teamScoreA = scoreA,
+                teamScoreB = scoreB,
+                buyEndsAtMs = 0L
+            )
+        }
+        _events.tryEmit(
+            Event.VsRoundEnd(
+                winnerTeam = message.winnerTeam,
+                reason = message.reason,
+                round = message.round,
+                teamScoreA = scoreA,
+                teamScoreB = scoreB
+            )
+        )
     }
 
     fun applyHitConfirmed(message: Protocol.ServerMessage.HitConfirmed, localPlayerId: String) {
@@ -308,7 +537,8 @@ class MatchManager(private val scope: CoroutineScope) {
                 if (player.id == message.target) {
                     player.copy(
                         health = message.targetHealth,
-                        isDown = message.targetHealth <= 0
+                        isDown = message.targetHealth <= 0,
+                        armor = message.targetArmor ?: player.armor
                     )
                 } else player
             }
@@ -400,18 +630,37 @@ class MatchManager(private val scope: CoroutineScope) {
             message.scores[localPlayerId]?.let { scoreSystem.syncAuthoritative(it) }
             current.copy(
                 phase = MatchPhase.ENDED,
+                mode = message.mode ?: current.mode,
                 winnerId = message.winnerId,
+                winnerTeam = message.winnerTeam ?: current.winnerTeam,
+                teamScoreA = message.teamScoreA ?: current.teamScoreA,
+                teamScoreB = message.teamScoreB ?: current.teamScoreB,
+                buyEndsAtMs = 0L,
                 timeRemainingMs = 0L
             ).withRoster(roster)
         }
-        Logx.i(SCOPE, "match end: winner=${message.winnerId} reason=${message.reason}")
+        Logx.i(
+            SCOPE,
+            "match end: winner=${message.winnerId} team=${message.winnerTeam} " +
+                "reason=${message.reason}"
+        )
         _events.tryEmit(Event.RoundEnded)
     }
 
     fun applyRematchState(message: Protocol.ServerMessage.RematchState) {
         val allReady = message.votes.values.all { it } && message.votes.size >= 2
         if (allReady) {
-            _state.update { it.copy(phase = MatchPhase.LOBBY, winnerId = null) }
+            // Mode/team survive a rematch: same room, same VS lobby.
+            _state.update {
+                it.copy(
+                    phase = MatchPhase.LOBBY,
+                    winnerId = null,
+                    winnerTeam = null,
+                    teamScoreA = 0,
+                    teamScoreB = 0,
+                    buyEndsAtMs = 0L
+                )
+            }
             _events.tryEmit(Event.Status("Rematch confirmed — back to lobby."))
         } else {
             _events.tryEmit(Event.Status("Opponent wants a rematch…"))
@@ -423,8 +672,12 @@ class MatchManager(private val scope: CoroutineScope) {
         _events.tryEmit(Event.Error("${message.code}: ${message.message}"))
     }
 
-    /** Returns the app to a clean lobby state (after "Lobby" button or disconnect). */
-    fun resetToLobby() {
+    /**
+     * Returns the app to a clean lobby state (after "Lobby" button or disconnect).
+     * [clearMode] on disconnect: the next room starts from the FFA toggle
+     * default; exiting to the lobby of a live VS room keeps mode + teams.
+     */
+    fun resetToLobby(clearMode: Boolean = false) {
         countdownJob?.cancel()
         countdownJob = null
         reloadJob?.cancel()
@@ -439,7 +692,9 @@ class MatchManager(private val scope: CoroutineScope) {
                     health = current.config.maxHealth,
                     score = 0,
                     ammo = it.weaponSpec.magSize,
-                    isReloading = false
+                    isReloading = false,
+                    buyDone = false,
+                    team = if (clearMode) null else it.team
                 )
             }
             MatchState(
@@ -450,6 +705,9 @@ class MatchManager(private val scope: CoroutineScope) {
                 timeRemainingMs = current.config.matchDurationSec * 1000L,
                 round = current.round,
                 winnerId = null,
+                mode = if (clearMode) Protocol.MODE_FFA else current.mode,
+                winnerTeam = null,
+                buyEndsAtMs = 0L,
                 isArenaSynced = false,
                 loot = emptyList(),
                 spawnPosition = current.spawnPosition

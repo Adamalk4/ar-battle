@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download AR Battle — main bareng teman</title>
+<meta name="description" content="Download APK AR Battle buat Android, atau main langsung di browser tanpa install. Mode FFA 8 pemain + Mode VS tim 4v4 pakai buy system.">
+<link rel="icon" href="/icon.svg">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: radial-gradient(1200px 700px at 50% -10%, #173a5e 0%, #0b1220 55%, #070d18 100%);
+         color:#e8f1ff; min-height:100vh; }
+  .wrap { max-width:640px; margin:0 auto; padding:28px 18px 48px; }
+  h1 { font-size:2rem; margin:.2em 0 .1em; letter-spacing:.5px; }
+  h1 .accent { color:#2dd4ff; }
+  .sub { color:#a9c3e8; margin:0 0 22px; line-height:1.5; }
+  .card { background:rgba(16,28,48,.85); border:1px solid #1f3a5f; border-radius:16px;
+          padding:20px; margin:16px 0; }
+  .card h2 { margin:0 0 10px; font-size:1.15rem; }
+  .btn { display:block; text-align:center; text-decoration:none; font-weight:700;
+         padding:16px 18px; border-radius:12px; font-size:1.05rem; margin:12px 0 6px; }
+  .btn-apk { background:linear-gradient(90deg,#22c55e,#2dd4ff); color:#04121f; }
+  .btn-web { background:linear-gradient(90deg,#f59e0b,#ef4444); color:#1a0b00; }
+  .meta { color:#8fb0d8; font-size:.9rem; text-align:center; }
+  ol, ul { line-height:1.65; color:#d7e6fb; padding-left:1.3em; }
+  .warn { border-color:#7c5a12; background:rgba(60,44,8,.55); }
+  .warn h2 { color:#fbbf24; }
+  .qr { text-align:center; }
+  .qr img { width:200px; height:200px; background:#fff; padding:10px; border-radius:12px; }
+  .modes { display:flex; gap:12px; flex-wrap:wrap; }
+  .mode { flex:1 1 240px; background:rgba(10,20,38,.7); border:1px solid #1f3a5f;
+          border-radius:12px; padding:14px; }
+  .mode b { color:#2dd4ff; }
+  a { color:#2dd4ff; }
+  footer { color:#6f8cb5; font-size:.85rem; text-align:center; margin-top:26px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AR <span class="accent">BATTLE</span> 🔫</h1>
+  <p class="sub">Game tembak-tembakan AR buat main bareng teman: arahin HP, bidik marker
+  lawan di kamera, tembak. Server-nya online terus, nggak perlu ada yang nyalain apa-apa.</p>
+
+  <div class="modes">
+    <div class="mode"><b>Mode FFA</b><br>8 pemain, semua lawan semua. Senjata Pistol/SMG/Sniper,
+    loot medkit &amp; senjata di tanah.</div>
+    <div class="mode"><b>Mode VS (Tim)</b><br>4 lawan 4 kayak Clash Squad: tiap ronde beli senjata
+    pakai duit ($800 awal), yang duluan menang 4 ronde juara.</div>
+  </div>
+
+  <div class="card">
+    <h2>📱 Android — download APK (disarankan)</h2>
+    <a class="btn btn-apk" href="/ar-battle.apk" download>⬇️ Download AR Battle APK</a>
+    <p class="meta">Versi 0.2.0-debug · build 19 Desember 2026 · ±8,4 MB · Android 8.0+</p>
+    <ol>
+      <li>Tap tombol download di atas, tunggu selesai.</li>
+      <li>Buka file <b>ar-battle.apk</b> dari notifikasi / folder Download.</li>
+      <li>Kalau muncul peringatan, izinkan <b>“Install dari sumber tidak dikenal”</b>
+          untuk browser kamu (Pengaturan → Aplikasi → browser kamu → Install aplikasi
+          tidak dikenal → Izinkan). Ini normal buat APK di luar Play Store.</li>
+      <li>Install, buka <b>AR Battle</b>, izinkan kamera.</li>
+      <li>Pilih mode <b>FFA</b> atau <b>VS (TIM)</b> → <b>CREATE ROOM</b>, kasih kode room-nya
+          ke teman. Atau <b>JOIN ROOM</b> pakai kode dari teman yang bikin room.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>🌐 Tanpa install — main di browser</h2>
+    <p>Buat iPhone/iPad atau HP yang nggak mau install: buka link ini di Safari/Chrome,
+    izinkan kamera + sensor gerak, langsung main bareng yang pakai APK.</p>
+    <a class="btn btn-web" href="/">▶️ Main Sekarang di Browser</a>
+    <p class="meta">Di iPad/iPhone: Share → Add to Home Screen biar kayak aplikasi.</p>
+  </div>
+
+  <div class="card qr">
+    <h2>📷 Scan buat buka halaman ini</h2>
+    <img src="/download-qr.png" alt="QR code ke halaman download AR Battle">
+    <p class="meta">ar-battle-server.adamalk4.workers.dev/download</p>
+  </div>
+
+  <div class="card warn">
+    <h2>⚠️ Jujur-jujuran dulu</h2>
+    <ul>
+      <li>Ini build <b>debug</b> buat main bareng teman, <b>bukan dari Play Store</b> dan
+          belum ditandatangani rilis resmi. Android bakal nanya izin install, itu wajar.</li>
+      <li>Download cuma dari halaman ini. Kalau ada yang ngasih APK AR Battle dari tempat
+          lain, jangan install.</li>
+      <li>Main di tempat aman, jangan sambil jalan di jalan raya. Yang ditembak itu marker
+          virtual di layar, bukan orang beneran.</li>
+    </ul>
+  </div>
+
+  <footer>AR Battle — server gratis di Cloudflare, online 24 jam.<br>
+  Link utama: <a href="/">ar-battle-server.adamalk4.workers.dev</a></footer>
+</div>
+</body>
+</html>

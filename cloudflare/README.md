@@ -121,6 +121,98 @@ dan web client (iPad/browser) bisa nyambung tanpa berubah cara mainnya.
   kosong dibersihkan dari storage + alarm/timer berhenti, room lobby
   nganggur >6 jam dianggap ditinggal dan bisa di-reclaim.
 
+## Mode VS (tim, ekonomi, buy phase)
+
+Mode kedua di samping FFA: dua tim (A/B, maks 4 per tim, room tetap maks
+8), ronde-ronde pendek, yang duluan menang **4 ronde** menang match.
+Semua angka ada di `config.vs` (`rounds_to_win: 4`,
+`round_duration_sec: 100`, `buy_ms: 15000`, `start_money: 800`,
+`kill_reward: 300`, `win_reward: 1400`, `loss_reward: 900`,
+`prices: {smg: 1200, sniper: 2000, medkit: 300, armor: 600, ammo: 200}`,
+`armor_pool: 50`, `medkit_heal: 50`, `max_team: 4`, `max_medkits: 3`).
+
+- **Buat/join room**: `create_room` boleh bawa `mode: "ffa" | "vs"`
+  (default `ffa`, nilai ngawur dianggap `ffa`). `room_created`/`joined`/
+  `state`/`match_start` bawa `mode`. Di VS, host masuk tim A, joiner
+  auto-balance ke tim yang lebih kecil (seri -> A). `player_joined` bawa
+  `team`. `state.players[]` tambah `team` (`"A"`/`"B"`, `null` di FFA),
+  `money`, `armor`, `medkits`, `buy_done`; `state` tambah `round`,
+  `team_score: {A, B}`, `buy_time_left_ms` (0 di luar buy phase), dan
+  `loot: []` selalu di VS (nggak ada loot).
+- **Spawn VS**: tim A di x=-6, tim B di x=+6, z per slot tim
+  `[-4.5, -1.5, 1.5, 4.5]`, y=1,5, saling berhadapan (A menghadap +X,
+  yaw=-PI/2; B menghadap -X, yaw=PI/2). Slot persisten per pemain
+  (slot bebas terendah pas join/switch), jadi rekan setim nggak pindah
+  spawn gara-gara ada yang switch/keluar. `spawn_position` di
+  `room_created`/`joined`/`state` ngikutin spawn VS ini.
+- **Ganti tim**: `{type:"switch_team", team:"A"|"B"}` cuma di lobby,
+  tim tujuan harus <4. Error: `invalid_team`, `team_full`,
+  `team_locked` (bukan lobby / bukan VS). Sukses -> broadcast `state`.
+- **Start**: minimal 2 pemain dan minimal 1 per tim
+  (`not_enough_players` / `team_empty`). Host force-start, auto-start
+  semua ready, dan gate sync arena sama kayak FFA. Start VS ngereset
+  skor tim 0-0, `round: 1`, semua `money: 800`, `armor: 0`,
+  `medkits: 0`, senjata pistol, HP penuh, kill/death/score 0, lalu
+  masuk **buy phase** 15 detik: broadcast `buy_phase`
+  `{round, ends_in_ms: 15000, team_score, mode: "vs"}` + `state`.
+  Belum ada `match_start`.
+- **Buy**: `{type:"buy", item:"smg"|"sniper"|"medkit"|"armor"|"ammo"}`
+  cuma pas buy phase dan pemain hidup. Senjata ganti senjata aktif
+  (mag penuh), medkit +1 (maks 3), armor jadi 50, ammo isi mag penuh.
+  Balasan ke pembeli `buy_result`
+  `{ok, item, reason?, money, weapon, armor, medkits, ammo}`; sukses
+  juga broadcast `state`. Reason gagal: `not_buy_phase`,
+  `insufficient_funds`, `invalid_item`, `medkit_full`, `armor_full`
+  (armor sudah 50), `ammo_full` (mag sudah penuh), `player_down`.
+  `{type:"buy_done"}` nandain selesai belanja; semua pemain connected
+  done (atau timer 15 detik habis) -> countdown 3 detik: broadcast
+  `match_start` `{starts_in_ms: 3000, round, mode, team_score, config}`
+  + `state`, lalu `playing` dengan timer ronde 100 detik
+  (`time_left_ms` di `state`). Buy phase tick `state` 10 Hz dengan
+  `buy_time_left_ms`.
+- **Tembak VS**: target cuma musuh yang hidup. Nggak ada musuh kena
+  tapi rekan setim hidup masuk cone/range -> `hit_rejected` reason
+  `friendly_fire` (peluru tetap kepakai, cooldown tetap jalan, nggak
+  ada damage). Armor nyerap duluan:
+  `armor_damage = min(armor, damage)`, `hp_damage = damage -
+  armor_damage`; `hit_confirmed` tambah `armor_damage`, `hp_damage`,
+  `target_armor` (`damage` tetap total). Kill: pembunuh `money += 300`,
+  yang mati **nggak respawn** (down sampai ronde berikut, senjata dan
+  armornya hilang di ronde berikut).
+- **Medkit**: `{type:"use_medkit"}` kalau `medkits > 0`, HP < 100,
+  hidup, dan phase `playing`/`buy`: `medkits -= 1`,
+  `hp = min(100, hp + 50)`, balasan `medkit_result {ok, hp, medkits}`
+  + broadcast `state`. Gagal: `no_medkit` / `full_hp` / `player_down` /
+  `not_live`.
+- **Akhir ronde**: satu tim habis (wipe) atau timer 100 detik habis.
+  Timer habis: yang hidup lebih banyak menang; seri -> total HP pemain
+  hidup lebih tinggi menang; masih seri -> `winner_team: null`, nggak
+  ada poin. Skor dan reward diupdate dulu (menang +1400, kalah +900,
+  seri dua-duanya +900), baru broadcast `round_end`
+  `{winner_team, reason: "team_wipe"|"time_up"|"opponent_left", round,
+  team_score}`. Skor tim nyampe 4 -> `match_end`
+  `{winner_team, winner_id: null, reason: "rounds", team_score, scores,
+  standings, mode: "vs"}`, phase `ended`. Belum nyampe -> ronde
+  berikutnya buy phase 15 detik: HP penuh, down reset, ammo penuh,
+  `buy_done` reset, posisi balik spawn tim; yang **selamat** (hidup di
+  akhir ronde) mempertahankan senjata + armor, yang mati balik pistol
+  + armor 0; `money` dan `medkits` tetap. Broadcast `buy_phase` +
+  `state`.
+- **Keluar tengah VS** (buy/countdown/playing): kalau satu tim jadi
+  kosong, tim lain langsung menang match (`match_end` reason
+  `opponent_left`, `winner_team` tim yang tersisa). Di lobby/ended
+  normal aja. FFA nggak berubah.
+- **Rematch VS**: balik lobby, tim tetap, `money`/`armor`/`medkits` 0,
+  senjata pistol, `team_score` 0-0, `round` 0.
+  `select_weapon` di VS selalu `error weapon_locked` (loadout dari buy
+  phase), `pickup` di VS selalu `pickup_result {ok: false, reason:
+  "no_loot"}`.
+- **Anti-spam/hibernasi**: `buy`/`switch_team`/`use_medkit`/`buy_done`
+  ikut bucket pesan umum 20/dtk per pemain. Field VS ikut disimpan di
+  storage Durable Object; alarm + tick nge-recover buy/countdown/
+  playing setelah evict, dan room lama sebelum Mode VS dimigrasi ke
+  default FFA (`mode: "ffa"`, `team: null`, `money: 0`, dst).
+
 ## Limit free tier yang relevan
 
 - 100.000 request/hari (Workers + Durable Objects). Pesan WebSocket masuk

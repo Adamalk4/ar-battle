@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -91,9 +94,12 @@ class GameManager(
                 .collectLatest { state ->
                     // Phase changes reset transient scene content.
                     when (state.phase) {
-                        MatchPhase.PLAYING -> if (sceneModel.targets.isEmpty()) spawnTargets()
-                        MatchPhase.ENDED, MatchPhase.LOBBY -> clearRound()
-                        MatchPhase.COUNTDOWN -> Unit
+                        // VS has no ground loot / virtual pickups to spawn.
+                        MatchPhase.PLAYING -> if (!state.isVs && sceneModel.targets.isEmpty()) {
+                            spawnTargets()
+                        }
+                        MatchPhase.ENDED, MatchPhase.LOBBY, MatchPhase.BUY -> clearRound()
+                        MatchPhase.COUNTDOWN, MatchPhase.ROUND_END -> Unit
                     }
                 }
         }
@@ -102,7 +108,10 @@ class GameManager(
             // Mirror the authoritative enemy position into the scene model.
             matchManager.state.collectLatest { state ->
                 sceneModel.enemyMarkerRadiusM = state.config.playerMarkerRadiusM
-                val living = state.opponents.filter { it.isConnected && !it.isDown }
+                // GL markers are enemies only; VS teammates get canvas markers.
+                val living = state.enemies.filter {
+                    it.isConnected && !it.isDown && it.health > 0
+                }
                 sceneModel.opponentArenaPositions = living.map { it.arenaPosition }
                 sceneModel.enemyArenaPosition = state.remotePlayer?.arenaPosition
                 sceneModel.enemyVisible =
@@ -191,17 +200,25 @@ class GameManager(
      * forward and the opponent marker is within the server hit tolerance plus
      * the marker's angular radius (0.055 rad + asin(0.45 / distance)).
      */
-    fun isAimOnOpponent(): Boolean {
+    fun isAimOnOpponent(): Boolean =
+        isAimOn(matchManager.state.value.enemies)
+
+    /** VS: crosshair is on a teammate (blue crosshair; shots friendly-fire). */
+    fun isAimOnTeammate(): Boolean =
+        isAimOn(matchManager.state.value.teammates)
+
+    private fun isAimOn(players: List<PlayerState>): Boolean {
         val state = matchManager.state.value
         if (state.phase != MatchPhase.PLAYING) return false
         val snapshot = trackingManager.currentSnapshot()
         if (!snapshot.isTracking) return false
-        return state.opponents.any { enemy ->
-            if (!enemy.isConnected || enemy.isDown) return@any false
+        return players.any { enemy ->
+            if (!enemy.isConnected || enemy.isDown || enemy.health <= 0) return@any false
             val enemyLocal = sceneModel.arenaTransform.toLocal(enemy.arenaPosition)
             val toEnemy = enemyLocal - snapshot.position
             val distance = toEnemy.length()
-            if (distance < 0.01f || distance > state.config.weaponRangeM) return@any false
+            if (distance < 0.01f ||
+                distance > state.localPlayer.weaponSpec.rangeM) return@any false
             val cosAngle = snapshot.forward.normalized()
                 .dot(toEnemy * (1f / distance)).coerceIn(-1f, 1f)
             val angle = acos(cosAngle)
@@ -219,9 +236,13 @@ class GameManager(
      */
     fun lootAimTarget(): Protocol.LootItem? {
         val state = matchManager.state.value
-        if (state.phase != MatchPhase.PLAYING || state.loot.isEmpty()) return null
+        // VS has no ground loot (gear comes from the buy phase).
+        if (state.isVs || state.phase != MatchPhase.PLAYING || state.loot.isEmpty()) return null
         val snapshot = trackingManager.currentSnapshot()
         if (!snapshot.isTracking) return null
+        // Ground loot is picked up by aiming down at it (pitch <= -0.03 rad);
+        // a level aim that merely passes near the loot cone does not prompt.
+        if (snapshot.forward.y > -0.03f) return null
         var best: Protocol.LootItem? = null
         var bestDistance = Float.MAX_VALUE
         for (item in state.loot) {
@@ -273,25 +294,51 @@ class GameManager(
         }
         fun onScreen(x: Float, y: Float, arenaPos: Vector3): Boolean {
             val rel = transform.toLocal(arenaPos) - snapshot.position
+            // Marker centre must be inside the screen; just outside gets an
+            // edge arrow instead of a clipped, label-less marker sliver.
             return rel.dot(forward) >= 0.3f &&
-                x in -40f..(viewWidth + 40f) && y in -40f..(viewHeight + 40f)
+                x in 0f..viewWidth.toFloat() && y in 0f..viewHeight.toFloat()
+        }
+        // Edge-arrow direction (screen space, x right, y down). In front of
+        // the camera use the projected offset, which carries pitch (enemy
+        // below the FOV arrows down); behind, fall back to yaw bearing
+        // (positive = left): (-sin(bearing), -cos(bearing)).
+        fun arrowDir(arenaPos: Vector3, bearingRad: Float): Pair<Float, Float> {
+            val rel = transform.toLocal(arenaPos) - snapshot.position
+            val (ux, uy) = if (rel.dot(forward) >= 0.3f) {
+                rel.dot(right) to -rel.dot(up)
+            } else {
+                -sin(bearingRad) to -cos(bearingRad)
+            }
+            val len = sqrt(ux * ux + uy * uy)
+            return if (len < 1e-4f) 0f to -1f else (ux / len) to (uy / len)
         }
 
-        val opponents = state.opponents
-            .filter { it.isConnected && !it.isDown }
-            .map { enemy ->
+        // Enemies (red) + VS teammates (blue, name + HP) share the overlay.
+        val opponents = (state.enemies.map { it to false } +
+            state.teammates.map { it to true })
+            .filter { (player, _) ->
+                player.isConnected && !player.isDown && player.health > 0
+            }
+            .map { (enemy, isTeammate) ->
                 val (x, y, distance) = project(enemy.arenaPosition)
+                val bearing = bearingTo(enemy.arenaPosition, snapshot) ?: 0f
+                val (arrowX, arrowY) = arrowDir(enemy.arenaPosition, bearing)
                 ProjectedOpponent(
                     name = enemy.displayName,
                     healthRatio = enemy.healthRatio,
                     screenX = x,
                     screenY = y,
                     onScreen = onScreen(x, y, enemy.arenaPosition),
-                    bearingRad = bearingTo(enemy.arenaPosition, snapshot) ?: 0f,
-                    distanceM = distance
+                    bearingRad = bearing,
+                    distanceM = distance,
+                    isTeammate = isTeammate,
+                    health = enemy.health,
+                    arrowDirX = arrowX,
+                    arrowDirY = arrowY
                 )
             }
-        val loot = state.loot.map { item ->
+        val loot = (if (state.isVs) emptyList() else state.loot).map { item ->
             val (x, y, distance) = project(item.position)
             ProjectedLoot(
                 id = item.id,
@@ -330,7 +377,7 @@ class GameManager(
         val target = (if (playerId != null) {
             state.allPlayers.firstOrNull { it.id == playerId && it.id != state.localPlayer.id }
         } else null)
-            ?: state.opponents.filter { it.isConnected && !it.isDown }
+            ?: state.enemies.filter { it.isConnected && !it.isDown && it.health > 0 }
                 .minByOrNull {
                     it.arenaPosition.distanceTo(state.localPlayer.arenaPosition)
                 }

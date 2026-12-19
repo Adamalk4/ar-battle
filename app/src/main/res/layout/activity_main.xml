@@ -170,6 +170,101 @@
             android:textSize="10sp"
             android:visibility="gone" />
 
+        <!-- VS HUD strip: team score, round, money, armor, medkits. -->
+        <TextView
+            android:id="@+id/vsScoreText"
+            style="@style/Text.Mono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="82dp"
+            android:background="@drawable/bg_hud_pill"
+            android:paddingStart="12dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="5dp"
+            android:text="A 0 — 0 B"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <!-- VS teammate alive/dead list, top-left under the top bar. -->
+        <TextView
+            android:id="@+id/teammateStatusText"
+            style="@style/Text.Mono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="82dp"
+            android:background="@drawable/bg_hud_pill"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="5dp"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- VS round-end banner (winner + score), auto-fades. -->
+        <TextView
+            android:id="@+id/roundBannerText"
+            style="@style/Text.Mono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="128dp"
+            android:background="@drawable/bg_hud_pill"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:textSize="18sp"
+            android:visibility="gone" />
+
+        <!-- VS dead banner: spectate until the next round. -->
+        <TextView
+            android:id="@+id/deadBannerText"
+            style="@style/Text.Mono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_hud_pill"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:text="Kamu gugur — tunggu ronde berikutnya"
+            android:textColor="@color/accent_red"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <!-- Friendly-fire feedback, small, above the crosshair. -->
+        <TextView
+            android:id="@+id/friendlyFireText"
+            style="@style/Text.Mono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:alpha="0"
+            android:text="Teman sendiri!"
+            android:textColor="#409CFF"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+        <!-- VS medkit button, bottom-left (only when carrying one). -->
+        <Button
+            android:id="@+id/healButton"
+            style="@style/Button.Panel"
+            android:layout_width="128dp"
+            android:layout_height="56dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="20dp"
+            android:layout_marginBottom="64dp"
+            android:text="HEAL +50"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <!-- Hand + pistol viewmodel, bottom-right, clear of the crosshair. -->
         <com.arbattle.game.ui.WeaponView
             android:id="@+id/weaponView"
@@ -296,6 +391,146 @@
             android:textSize="16sp"
             android:visibility="gone" />
 
+        <!-- VS buy phase panel: shop before each round, FIRE disabled. -->
+        <LinearLayout
+            android:id="@+id/buyPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
+            android:background="@drawable/bg_hud_pill"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/buyTitleText"
+                    style="@style/Text.Mono"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="RONDE 1 — BELI DULU!"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="17sp" />
+
+                <TextView
+                    android:id="@+id/buyCountdownText"
+                    style="@style/Text.Mono"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="15 detik"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/buyMoneyText"
+                    style="@style/Text.Mono"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:text="$800"
+                    android:textColor="@color/accent_green"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/buyStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                tools:text="Senjata: PISTOL · Armor: 0 · Medkit: 0" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/buySmgButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="SMG $1200"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/buySniperButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="SNIPER $2000"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/buyMedkitButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="MEDKIT $300"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/buyArmorButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="ARMOR $600"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/buyAmmoButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="AMMO $200"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/buyDoneButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="SIAP ✓"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/buyFeedbackText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
         <!-- Transient status line -->
         <TextView
             android:id="@+id/statusText"
@@ -363,6 +598,47 @@
                 android:textColor="@color/text_primary"
                 android:textColorHint="@color/text_secondary"
                 android:textSize="13sp" />
+
+            <!-- Mode toggle for a newly created room (joining uses the room's mode). -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="MODE (buat room baru)"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/modeFfaButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="FFA" />
+
+                <Button
+                    android:id="@+id/modeVsButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="VS (TIM)" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/modeHintText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -447,6 +723,25 @@
                 android:textSize="11sp"
                 tools:text="Connected. Waiting for opponent…" />
 
+            <!-- Invite friends: share sheet on tap, copy invite text on long-press.
+                 Inside the lobby panel, so it never shows during a match. -->
+            <Button
+                android:id="@+id/shareInviteButton"
+                style="@style/Button.Panel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="📲 AJAK TEMAN" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:text="Ketuk buat bagikan · tahan lama buat salin teksnya"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -499,7 +794,24 @@
                 android:textSize="11sp"
                 tools:text="Opponent: not ready" />
 
-            <!-- FFA roster: every player, ready state, weapon, score. -->
+            <!-- VS lobby: team switch (roster below groups Tim A / Tim B). -->
+            <LinearLayout
+                android:id="@+id/vsLobbySection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/switchTeamButton"
+                    style="@style/Button.Panel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Pindah Tim" />
+            </LinearLayout>
+
+            <!-- Roster: FFA list, or VS grouped by Tim A (biru) / Tim B (merah). -->
             <TextView
                 android:id="@+id/rosterText"
                 style="@style/Text.Mono"
@@ -510,46 +822,53 @@
                 android:textSize="12sp"
                 tools:text="1. Player (host) · PISTOL · ready" />
 
-            <!-- Loadout picker -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="LOADOUT"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
-
+            <!-- Loadout picker (FFA only; VS buys weapons in the buy phase). -->
             <LinearLayout
+                android:id="@+id/loadoutSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
+                android:orientation="vertical">
 
-                <Button
-                    android:id="@+id/weaponPistolButton"
-                    style="@style/Button.Panel"
-                    android:layout_width="0dp"
+                <TextView
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="PISTOL" />
+                    android:layout_marginTop="12dp"
+                    android:text="LOADOUT"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
-                <Button
-                    android:id="@+id/weaponSmgButton"
-                    style="@style/Button.Panel"
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:text="SMG" />
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/weaponSniperButton"
-                    style="@style/Button.Panel"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:text="SNIPER" />
+                    <Button
+                        android:id="@+id/weaponPistolButton"
+                        style="@style/Button.Panel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="PISTOL" />
+
+                    <Button
+                        android:id="@+id/weaponSmgButton"
+                        style="@style/Button.Panel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="SMG" />
+
+                    <Button
+                        android:id="@+id/weaponSniperButton"
+                        style="@style/Button.Panel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="SNIPER" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

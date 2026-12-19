@@ -16,7 +16,7 @@ enabled = true
 [assets]
 directory = "../web"
 binding = "ASSETS"
-run_worker_first = ["/ws", "/health"]
+run_worker_first = ["/ws", "/health", "/download"]
 
 [[durable_objects.bindings]]
 name = "ROOM"
