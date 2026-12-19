@@ -66,9 +66,9 @@ class SceneModel {
     @Volatile
     var enemyVisible: Boolean = false
 
-    /** Enemy marker radius in metres, mirrored from the server config (0.45). */
+    /** Enemy marker radius in metres, mirrored from the server config (0.60). */
     @Volatile
-    var enemyMarkerRadiusM: Float = 0.45f
+    var enemyMarkerRadiusM: Float = 0.6f
 
     /** All living opponents (arena space) for the GL marker pass, FFA up to 7. */
     @Volatile
@@ -111,7 +111,7 @@ class SceneModel {
         arenaTransform = ArenaTransform.IDENTITY
         enemyArenaPosition = null
         enemyVisible = false
-        enemyMarkerRadiusM = 0.45f
+        enemyMarkerRadiusM = 0.6f
         opponentArenaPositions = emptyList()
         targets = emptyList()
         beams = emptyList()

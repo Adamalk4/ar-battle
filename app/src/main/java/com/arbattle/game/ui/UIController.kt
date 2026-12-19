@@ -56,6 +56,8 @@ class UIController(
         fun onBuyPressed(item: String)
         fun onBuyDonePressed()
         fun onHealPressed()
+        // Joystick: x = strafe right, y = forward, each -1..1.
+        fun onJoystickMoved(x: Float, y: Float)
     }
 
     companion object {
@@ -80,6 +82,45 @@ class UIController(
     private var roomCode: String? = null
 
     fun selectedMode(): String = selectedMode
+
+    /** Virtual joystick touch handling; knob follows within the base. */
+    private fun initJoystick() {
+        val base = binding.joystick
+        val knob = binding.joystickKnob
+        base.setOnTouchListener { view, event ->
+            val max = view.width / 2f - 8f * view.resources.displayMetrics.density
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    var dx = event.x - view.width / 2f
+                    var dy = event.y - view.height / 2f
+                    val len = kotlin.math.hypot(dx, dy)
+                    if (len > max && len > 0f) {
+                        dx *= max / len
+                        dy *= max / len
+                    }
+                    knob.translationX = dx
+                    knob.translationY = dy
+                    var jx = dx / max
+                    var jy = -dy / max   // push up = run forward
+                    if (kotlin.math.hypot(jx, jy) < 0.12f) {
+                        jx = 0f
+                        jy = 0f
+                    }
+                    listener.onJoystickMoved(jx, jy)
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    knob.translationX = 0f
+                    knob.translationY = 0f
+                    listener.onJoystickMoved(0f, 0f)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
 
     init {
         binding.fireButton.setOnClickListener { listener.onFirePressed() }
@@ -124,6 +165,7 @@ class UIController(
         binding.buyAmmoButton.setOnClickListener { listener.onBuyPressed("ammo") }
         binding.buyDoneButton.setOnClickListener { listener.onBuyDonePressed() }
         binding.healButton.setOnClickListener { listener.onHealPressed() }
+        initJoystick()
         // Friendly-fire note floats above the crosshair like the damage number.
         binding.friendlyFireText.translationY = -96f * density
     }
@@ -302,6 +344,9 @@ class UIController(
             state.phase == MatchPhase.ROUND_END ||
             state.phase == MatchPhase.COUNTDOWN
 
+        binding.joystick.visibility = if (
+            state.phase == MatchPhase.PLAYING || state.phase == MatchPhase.BUY
+        ) View.VISIBLE else View.GONE
         binding.vsScoreText.visibility = if (vs && inMatch) View.VISIBLE else View.GONE
         if (vs) {
             val teamLabel = state.localTeam?.let { " · Tim $it" } ?: ""

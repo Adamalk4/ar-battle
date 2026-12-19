@@ -526,6 +526,7 @@ impl AppState {
 
         let mut rooms = self.rooms.write().await;
         if let Some(room) = rooms.get_mut(&code) {
+            let cfg = room.config.clone();
             if let Some(slot) = room.slot_mut(&pid) {
                 // Pose spam cap ~30/s; excess dropped silently.
                 let now = Instant::now();
@@ -536,8 +537,39 @@ impl AppState {
                 {
                     return;
                 }
+                // Movement validation (joystick running), mirroring the
+                // Cloudflare server: clamp into the arena, cap the step
+                // by elapsed time (4 m/s + 0.15 m slack, 0.2 s credit cap),
+                // positions during the post-teleport grace window.
+                let desired = PlayerSlot::clamp_to_arena(pos, cfg.arena_radius_m);
+                let in_grace = slot
+                    .pose_grace_until
+                    .map(|until| now < until)
+                    .unwrap_or(false);
+                if !in_grace {
+                    let dt = slot
+                        .last_pose_at
+                        .map(|at| now.duration_since(at).as_secs_f32().min(0.2))
+                        .unwrap_or(0.0);
+                    let max_step = cfg.max_move_speed_mps * dt + 0.15;
+                    let dx = desired[0] - slot.position[0];
+                    let dz = desired[2] - slot.position[2];
+                    let step = (dx * dx + dz * dz).sqrt();
+                    slot.position = if step <= max_step {
+                        desired
+                    } else {
+                        let k = max_step / step;
+                        PlayerSlot::clamp_to_arena(
+                            [
+                                slot.position[0] + dx * k,
+                                desired[1],
+                                slot.position[2] + dz * k,
+                            ],
+                            cfg.arena_radius_m,
+                        )
+                    };
+                }
                 slot.last_pose_at = Some(now);
-                slot.position = pos;
                 slot.yaw = yaw;
                 slot.aim = aim.map(normalize).unwrap_or_else(|| aim_from_yaw(yaw));
             }
@@ -1697,7 +1729,7 @@ mod tests {
     #[test]
     fn config_phase1_numbers() {
         let cfg = MatchConfig::default();
-        assert_eq!(cfg.server_version, "0.3.0");
+        assert_eq!(cfg.server_version, "0.3.1");
         assert_eq!(cfg.body_damage, 18);
         assert_eq!(cfg.damage_per_hit, 18);
         assert_eq!(cfg.headshot_damage, 36);
@@ -1705,7 +1737,9 @@ mod tests {
         assert_eq!(cfg.reload_ms, 1_600);
         assert_eq!(cfg.fire_cooldown_ms, 450);
         assert_eq!(cfg.weapon_range_m, 25.0);
-        assert!((cfg.player_marker_radius_m - 0.45).abs() < 1e-6);
+        assert!((cfg.player_marker_radius_m - 0.6).abs() < 1e-6);
+        assert!((cfg.arena_radius_m - 9.0).abs() < 1e-6);
+        assert!((cfg.max_move_speed_mps - 4.0).abs() < 1e-6);
         assert!((cfg.hit_angular_tolerance_rad - 0.055).abs() < 1e-6);
     }
 

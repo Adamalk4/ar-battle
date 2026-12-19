@@ -23,6 +23,7 @@ class El {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.style = {}; this.dataset = {};
     this._text = ""; this.value = ""; this.disabled = false; this._classes = new Set();
+    this.style.setProperty = (k, v) => { this.style[k] = v; };
     const self = this;
     this.classList = {
       add: (...c) => c.forEach(x => self._classes.add(x)),
@@ -209,7 +210,7 @@ reset(); A.phase = "countdown"; addPlayer("Bima", [0, 1.5, -6]); frame();
 check("countdown enemy center: not red", !cross().contains("on-target"));
 
 // 15. Aim cone includes marker angular radius (Android/server formula):
-// angle 0.10 rad at 6 m <= 0.055 + asin(0.45/6) = 0.130 -> red.
+// angle 0.10 rad at 6 m <= 0.055 + asin(0.6/6) = 0.155 -> red.
 reset(); addPlayer("Bima", at(0.10 / DEG, 0, 6)); frame();
 check("enemy at 0.10 rad/6m: red (tolerance+angular radius)", cross().contains("on-target"));
 // angle 0.20 rad at 6 m > cone -> not red.
@@ -278,7 +279,7 @@ addPlayer("Bima", at(0.25 / DEG, 0, 6)); frame();
 check("config alias tolerance+radius: 0.25 rad/6m red", cross().contains("on-target"));
 reset(); addPlayer("Bima", [0, 1.5, -15]); frame();   // weapon_range_m=10 still merged
 check("config alias weapon_range_m=10: 15m not red", !cross().contains("on-target"));
-A.mergeConfig({ hit_angular_tolerance_rad: 0.055, player_marker_radius_m: 0.45, weapon_range_m: 25 });
+A.mergeConfig({ hit_angular_tolerance_rad: 0.055, player_marker_radius_m: 0.6, weapon_range_m: 25 });
 
 // 23. Projection sanity: center projects to screen center; right enemy x > center.
 reset();
@@ -296,7 +297,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // distance in (0.01, weaponRange]; dead/disconnected filtered by caller here.
 function androidAimOn(angle, distance, rangeM) {
   if (distance < 0.01 || distance > rangeM) return false;
-  const angularRadius = Math.asin(clamp(0.45 / distance, 0, 1));
+  const angularRadius = Math.asin(clamp(0.6 / distance, 0, 1));
   return angle <= 0.055 + angularRadius;
 }
 check("android cone 0.10 rad/6m pistol: on", androidAimOn(0.10, 6, 25));

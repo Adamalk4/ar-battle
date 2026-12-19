@@ -389,6 +389,35 @@
             android:layout_marginBottom="72dp"
             android:text="@string/fire" />
 
+        <!-- Virtual joystick (bottom-left): run/strafe relative to aim. -->
+        <FrameLayout
+            android:id="@+id/joystick"
+            android:layout_width="128dp"
+            android:layout_height="128dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="22dp"
+            android:layout_marginBottom="26dp"
+            android:background="@drawable/bg_joystick_base"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="4dp"
+                android:text="🕹 joystick buat lari"
+                android:textColor="#CFE6FF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <View
+                android:id="@+id/joystickKnob"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_joystick_knob" />
+        </FrameLayout>
+
         <!-- Loot pickup button: only while aiming at loot within 8 m. -->
         <Button
             android:id="@+id/lootButton"

@@ -57,6 +57,23 @@ class Client {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Joystick-era movement: the server caps pose speed at 4 m/s, so tests
+// walk players between positions in 0.35 m steps every 100 ms (3.5 m/s),
+// exactly like a client running with the joystick.
+async function walkTo(cl, from, to, yaw = 0, aim = undefined) {
+  const dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
+  const steps = Math.max(1, Math.ceil(dist / 0.35));
+  for (let i = 1; i <= steps; i++) {
+    const pos = [
+      from[0] + (to[0] - from[0]) * (i / steps),
+      to[1],
+      from[2] + (to[2] - from[2]) * (i / steps),
+    ];
+    cl.send({ type: "pose", pos, yaw, ...(aim ? { aim } : {}) });
+    await sleep(100);
+  }
+}
+
 // --- HTTP surface -----------------------------------------------------------
 const health = await fetch(`${BASE}/health`);
 check("GET /health -> ok", health.status === 200 && (await health.text()) === "ok");
@@ -89,12 +106,13 @@ check("create_room -> room_created P1 + code + config",
   created.config?.damage_per_hit === 18 && created.config?.body_damage === 18 &&
   created.config?.headshot_damage === 36 && created.config?.mag_size === 12 &&
   created.config?.reload_ms === 1600 && created.config?.fire_cooldown_ms === 450 &&
-  created.config?.player_marker_radius_m === 0.45 &&
+  created.config?.player_marker_radius_m === 0.6 &&
+  created.config?.arena_radius_m === 9 && created.config?.max_move_speed_mps === 4 &&
   created.config?.hit_angular_tolerance_rad === 0.055 &&
   created.config?.weapon_range_m === 25 && created.config?.max_players === 8 &&
   created.config?.weapons?.smg?.mag_size === 30 &&
   created.config?.weapons?.sniper?.headshot_damage === 110 &&
-  created.config?.server_version === "0.3.0" &&
+  created.config?.server_version === "0.3.1" &&
   JSON.stringify(created.spawn_position) === JSON.stringify([0, 1.5, 6]) &&
   Math.abs(created.spawn_yaw) < 1e-9,
   `room=${created.room}`);
@@ -177,22 +195,32 @@ check("fire with null direction -> miss, nothing spent",
   invalidFire.reason === "miss" && invalidFire.shooter === "P1" &&
   invalidFire.shooter_ammo === 12);
 
-// Extreme pose clamps to 100 m; non-finite pose is ignored (last good kept).
+// Extreme pose: arena clamp (9 m) + anti-teleport speed cap mean the
+// player only steps a fraction of a metre toward the claim, never to it.
+// Non-finite pose is ignored (last good kept).
 await sleep(60);
 host.ws.send('{"type":"pose","pos":[1e308,1.5,0],"yaw":1e308}');
 const clamped = await host.waitFor("state", 4000, (m) =>
-  m.players?.find((pl) => pl.id === "P1")?.pos?.[0] === 100);
-check("pose 1e308 clamped to 100, yaw finite",
-  Number.isFinite(clamped.players.find((pl) => pl.id === "P1").yaw));
+  (m.players?.find((pl) => pl.id === "P1")?.pos?.[0] ?? 0) > 0.05);
+const clampedPos = clamped.players.find((pl) => pl.id === "P1").pos;
+check("pose 1e308: arena-clamped + speed-capped step, yaw finite",
+  Math.hypot(clampedPos[0], clampedPos[2]) <= 9.001 &&
+  Math.hypot(clampedPos[0] - 0, clampedPos[2] - 6) < 1.5 &&
+  Number.isFinite(clamped.players.find((pl) => pl.id === "P1").yaw),
+  `pos=${clampedPos.map((v) => v.toFixed(2))}`);
 await sleep(60);
 host.queue = host.queue.filter((m) => m.type !== "state");
 host.ws.send('{"type":"pose","pos":[null,1.5,0],"yaw":0}');
 const afterNullPose = await host.waitFor("state", 4000);
 check("pose with null coord ignored, position unchanged",
-  afterNullPose.players.find((pl) => pl.id === "P1").pos[0] === 100 &&
+  JSON.stringify(afterNullPose.players.find((pl) => pl.id === "P1").pos) ===
+    JSON.stringify(clampedPos) &&
   afterNullPose.players.every((pl) => pl.pos.every(Number.isFinite) && Number.isFinite(pl.health)));
-await sleep(60);
-host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
+// Walk back to spawn (speed cap applies, so step there over ~0.5 s).
+for (let i = 0; i < 4; i++) {
+  host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
+  await sleep(130);
+}
 
 // Pose spam: 100 poses at once are capped server-side, server stays alive.
 for (let i = 0; i < 100; i++) host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
@@ -336,7 +364,7 @@ check("iPad room: host/guest opposite spawns + spawn_yaw + server_version",
   Math.abs(createdPad.spawn_yaw) < 1e-9 &&
   JSON.stringify(joinedPad.spawn_position) === JSON.stringify([0, 1.5, -6]) &&
   Math.abs(Math.abs(joinedPad.spawn_yaw) - Math.PI) < 1e-9 &&
-  joinedPad.config?.server_version === "0.3.0",
+  joinedPad.config?.server_version === "0.3.1",
   `guest spawn=${joinedPad.spawn_position} spawn_yaw=${joinedPad.spawn_yaw}`);
 
 // First sync, then a re-sync with corrected headings: the second sync
@@ -532,7 +560,7 @@ check("FFA auto-start when all 4 ready (no start_match sent)", startF.round === 
 A.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0, aim: [0, 0, -1] });
 B.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI, aim: [0, 0, 1] });
 C.send({ type: "pose", pos: [6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
-D.send({ type: "pose", pos: [3, 1.5, -6], yaw: 0, aim: [-1, 0, 0] });
+D.send({ type: "pose", pos: [-6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
 const liveF = await A.waitFor("state", 8000, (m) => m.phase === "playing");
 check("FFA state: 4 players + 4 loot active",
   liveF.players.length === 4 && liveF.loot?.length === 4 &&
@@ -547,43 +575,39 @@ A.send({ type: "select_weapon", weapon: "sniper" });
 const locked = await A.waitFor("error", 8000, (m) => m.code === "weapon_locked");
 check("select_weapon during match -> weapon_locked", !!locked);
 
-// Loot: medkit at loot-1 [0,0.2,3]. D full HP -> full_hp, loot stays.
-await sleep(60);
-D.send({ type: "pose", pos: [0, 1.5, 4], yaw: 0, aim: [0, -1.3, -1] });
-await sleep(60);
+// Loot: medkit at loot-1 [0,0.2,3]. D runs there full HP -> full_hp.
+await walkTo(D, [-6, 1.5, 0], [0, 1.5, 4], 0, [0, -1.3, -1]);
 D.send({ type: "pickup", loot_id: "loot-1" });
 const fullHp = await D.waitFor("pickup_result");
 check("medkit at full HP -> full_hp", fullHp.ok === false && fullHp.reason === "full_hp");
-D.send({ type: "pose", pos: [3, 1.5, -6], yaw: 0, aim: [-1, 0, 0] });
 
-// B (82 HP) picks the medkit -> capped 100.
-await sleep(60);
-B.send({ type: "pose", pos: [0, 1.5, 4], yaw: 0, aim: [0, -1.3, -1] });
-await sleep(60);
+// D runs to the sniper spot [3,-6] while B (82 HP) runs to the medkit.
+await Promise.all([
+  walkTo(D, [0, 1.5, 4], [3, 1.5, -6], 0, [-1, 0, 0]),
+  walkTo(B, [0, 1.5, -6], [0, 1.5, 4], 0, [0, -1.3, -1]),
+]);
 B.send({ type: "pickup", loot_id: "loot-1" });
 const medkit = await B.waitFor("pickup_result");
 check("B medkit pickup 82 -> 100 (cap)", medkit.ok === true && medkit.effect === "medkit" && medkit.hp === 100);
-B.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI, aim: [0, 0, 1] });
 
-// Invalid pickup: C teleports far away in pose, loot-2 out of range.
-await sleep(60);
-C.send({ type: "pose", pos: [20, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
-await sleep(60);
+// B runs back to spawn; C runs to the far wall (loot-2 at [3,0.2,0] is
+// 12 m from [-9,0], outside the 8 m pickup range); A runs to loot-3.
+await Promise.all([
+  walkTo(B, [0, 1.5, 4], [0, 1.5, -6], Math.PI, [0, 0, 1]),
+  walkTo(C, [6, 1.5, 0], [-9, 1.5, 0], 0, [1, 0, 0]),
+  walkTo(A, [0, 1.5, 6], [0, 1.5, -2], 0, [0, -1.3, -1]),
+]);
 C.send({ type: "pickup", loot_id: "loot-2" });
 const tooFar = await C.waitFor("pickup_result");
-check("pickup from 17m -> too_far", tooFar.ok === false && tooFar.reason === "too_far");
-C.send({ type: "pose", pos: [6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
+check("pickup from 12m (far wall) -> too_far", tooFar.ok === false && tooFar.reason === "too_far");
 
 // Weapon loot: loot-3 weapon_smg at [0,0.2,-3], A swaps pistol -> smg.
-await sleep(60);
-A.send({ type: "pose", pos: [0, 1.5, -2], yaw: 0, aim: [0, -1.3, -1] });
-await sleep(60);
 A.send({ type: "pickup", loot_id: "loot-3" });
 const weaponLoot = await A.waitFor("pickup_result");
 check("A weapon_smg loot -> smg ammo 30",
   weaponLoot.ok === true && weaponLoot.effect === "weapon_smg" &&
   weaponLoot.weapon === "smg" && weaponLoot.ammo === 30);
-A.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0, aim: [0, 0, -1] });
+await walkTo(A, [0, 1.5, -2], [0, 1.5, 6], 0, [0, 0, -1]);
 
 // SMG cooldown 150ms: B hits A twice with a short wait, ammo 30 -> 28.
 // Spawn-to-spawn is 12 m, past the SMG falloff start (8 m): factor
@@ -654,13 +678,13 @@ await d1.waitFor("arena_sync");
 for (const cl of [d1, d2, d3]) cl.send({ type: "ready", value: true });
 await d1.waitFor("match_start");
 
-// Opponent behind: P2 directly behind P1, P3 off to the side.
-d1.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0, aim: [0, 0, -1] });
-d2.send({ type: "pose", pos: [0, 1.5, 6], yaw: Math.PI, aim: [0, 0, -1] });
+// Opponent behind: P1 runs to centre, P2 runs behind P1, P3 off to the side.
+await d1.waitFor("state", 8000, (m) => m.phase === "playing");
+await Promise.all([
+  walkTo(d1, [0, 1.5, 6], [0, 1.5, 0], 0, [0, 0, -1]),
+  walkTo(d2, [0, 1.5, -6], [0, 1.5, 6], Math.PI, [0, 0, -1]),
+]);
 d3.send({ type: "pose", pos: [6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
-await d1.waitFor("state", 8000, (m) =>
-  m.phase === "playing" &&
-  m.players?.find((pl) => pl.id === "P2")?.pos?.[2] === 6);
 d1.queue = [];
 const behindShotAt = Date.now();
 d1.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
@@ -674,11 +698,10 @@ check("behind shot spent ammo, P2/P3 hp 100",
 
 // Collinear: P2 near (4 m) and P3 far (9 m) on the same ray; only
 // the nearest takes damage.
-d2.send({ type: "pose", pos: [0, 1.5, -4], yaw: Math.PI, aim: [0, 0, 1] });
-d3.send({ type: "pose", pos: [0, 1.5, -9], yaw: Math.PI, aim: [0, 0, 1] });
-await d1.waitFor("state", 4000, (m) =>
-  m.players?.find((pl) => pl.id === "P2")?.pos?.[2] === -4 &&
-  m.players?.find((pl) => pl.id === "P3")?.pos?.[2] === -9);
+await Promise.all([
+  walkTo(d2, [0, 1.5, 6], [0, 1.5, -4], Math.PI, [0, 0, 1]),
+  walkTo(d3, [6, 1.5, 0], [0, 1.5, -9], Math.PI, [0, 0, 1]),
+]);
 await sleep(Math.max(0, 550 - (Date.now() - behindShotAt)));
 d1.queue = [];
 d1.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
@@ -694,9 +717,7 @@ check("collinear: farther P3 untouched hp 100, ammo spent",
 
 // Loot behind: loot-1 medkit at [0,0.2,3]; P1 stands 1 m away (well
 // inside pickup range) facing away, so the aim check is what fails.
-await sleep(60);
-d1.send({ type: "pose", pos: [0, 1.5, 4], yaw: 0, aim: [0, 0, 1] });
-await sleep(60);
+await walkTo(d1, [0, 1.5, 0], [0, 1.5, 4], 0, [0, 0, 1]);
 d1.send({ type: "pickup", loot_id: "loot-1" });
 const lootBehind = await d1.waitFor("pickup_result");
 check("loot behind player (in range, facing away) -> not_aiming",
@@ -899,11 +920,7 @@ const pos1 = await vsBuyDoneAndPlay(1);
 // Detection: teammate P3 poses collinear between P1 [-6,1.5,-4.5] and
 // enemy P2 [6,1.5,-4.5]. Nearest player in the cone is the teammate,
 // so the shot must be blocked, not pass through to the enemy.
-v3.send({ type: "pose", pos: [0, 1.5, -4.5], yaw: 0, aim: [1, 0, 0] });
-await v1.waitFor("state", 4000, (m) => {
-  const p3 = m.players?.find((pl) => pl.id === "P3");
-  return p3?.pos?.[0] === 0 && p3?.pos?.[2] === -4.5;
-});
+await walkTo(v3, pos1.get("P3"), [0, 1.5, -4.5], 0, [1, 0, 0]);
 v1.queue = [];
 const blockShotAt = Date.now();
 vsLastShotAt.set("P1", blockShotAt);
@@ -917,13 +934,8 @@ const afterBlock = await v1.waitFor("state", 4000, (m) =>
 check("blocked shot spent ammo, enemy P2 and teammate P3 hp 100",
   afterBlock.players.find((pl) => pl.id === "P2").health === 100 &&
   afterBlock.players.find((pl) => pl.id === "P3").health === 100);
-// P3 back to spawn, then the plain friendly-fire shot at P3.
-await sleep(60);
-v3.send({ type: "pose", pos: pos1.get("P3"), yaw: 0, aim: [1, 0, 0] });
-await v1.waitFor("state", 4000, (m) => {
-  const p3 = m.players?.find((pl) => pl.id === "P3");
-  return p3?.pos?.[0] === -6 && p3?.pos?.[2] === -1.5;
-});
+// P3 runs back to spawn, then the plain friendly-fire shot at P3.
+await walkTo(v3, [0, 1.5, -4.5], pos1.get("P3"), 0, [1, 0, 0]);
 await sleep(Math.max(0, 550 - (Date.now() - blockShotAt)));
 v1.queue = [];
 vsLastShotAt.set("P1", Date.now());
@@ -1013,6 +1025,98 @@ check("match_end: winner_team A, winner_id null, reason rounds, score 4-0",
   vsEnd.reason === "rounds" && vsEnd.team_score?.A === 4 &&
   vsEnd.team_score?.B === 0 && vsEnd.standings?.length === 4);
 for (const cl of vsClients) cl.close();
+
+// --- Movement (v0.3.1 joystick): run, arena clamp, speed cap, big circle --
+{
+  const m1 = new Client("move-host");
+  const m2 = new Client("move-guest");
+  await Promise.all([m1.opened, m2.opened]);
+  m1.send({ type: "create_room", name: "Lari" });
+  const mCreated = await m1.waitFor("room_created");
+  m2.send({ type: "join_room", room: mCreated.room, name: "Kejar (Web)" });
+  await m2.waitFor("joined");
+  m1.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
+  m2.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
+  await m1.waitFor("arena_sync");
+  m1.send({ type: "ready", value: true });
+  m2.send({ type: "ready", value: true });
+  await sleep(300);
+  m1.send({ type: "start_match" });
+  await m1.waitFor("match_start");
+  m1.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
+  m2.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI });
+  await m1.waitFor("state", 8000, (m) => m.phase === "playing");
+  const posOf = (st, id) => st.players.find((pl) => pl.id === id).pos;
+  const latestState = async (cl) => {
+    cl.queue = cl.queue.filter((m) => m.type !== "state");
+    return cl.waitFor("state", 4000);
+  };
+  // P2 runs toward P1: z -6 -> -3 in 10 pose steps of 0.3 m (3 m/s).
+  for (let i = 1; i <= 10; i++) {
+    m2.send({ type: "pose", pos: [0, 1.5, -6 + i * 0.3], yaw: Math.PI });
+    await sleep(100);
+  }
+  let st = await latestState(m1);
+  check("P2 joystick run: state pos z -6 -> ~-3 (marker follows)",
+    posOf(st, "P2")[2] > -3.4 && posOf(st, "P2")[2] < -2.6,
+    `P2 pos=${posOf(st, "P2").map((v) => v.toFixed(2))}`);
+  // Anti-teleport: one pose claiming the far side moves P2 < 1 m.
+  const before = posOf(st, "P2").slice();
+  m2.send({ type: "pose", pos: [8, 1.5, 8], yaw: Math.PI });
+  await sleep(150);
+  st = await latestState(m1);
+  const teleStep = Math.hypot(posOf(st, "P2")[0] - before[0],
+    posOf(st, "P2")[2] - before[2]);
+  check("anti-teleport: far pose claim steps < 1 m", teleStep < 1,
+    `step=${teleStep.toFixed(2)}m`);
+  // Arena clamp: keep claiming far outside; radius never exceeds 9 m and
+  // P2 ends up near the wall.
+  for (let i = 0; i < 30; i++) {
+    m2.send({ type: "pose", pos: [50, 1.5, 50], yaw: Math.PI });
+    await sleep(100);
+  }
+  st = await latestState(m1);
+  const wallPos = posOf(st, "P2");
+  const wallR = Math.hypot(wallPos[0], wallPos[2]);
+  check("arena clamp: radius <= 9 m at the wall", wallR <= 9.001 && wallR > 8,
+    `pos=${wallPos.map((v) => v.toFixed(2))} r=${wallR.toFixed(2)}`);
+  // Big target circle: P1 shoots at P2's circle edge. Aim 0.55 m to the
+  // side of P2's centre at ~12 m: inside the new 0.60 m sphere (a miss
+  // under the old 0.45 m radius at sphere level; tolerance cone also
+  // covers it, so this asserts the combined cone end-to-end).
+  // First walk P2 back near spawn for a clean 12 m shot.
+  for (let i = 0; i < 40; i++) {
+    m2.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI });
+    await sleep(100);
+    st = await latestState(m1);
+    if (Math.hypot(posOf(st, "P2")[0], posOf(st, "P2")[2] + 6) < 0.4) break;
+  }
+  check("P2 runs back to spawn area", Math.hypot(posOf(st, "P2")[0],
+    posOf(st, "P2")[2] + 6) < 0.6, `P2 pos=${posOf(st, "P2").map((v) => v.toFixed(2))}`);
+  const p2 = posOf(st, "P2");
+  // Direction from P1 [0,1.5,6] to a point 0.55 m right of P2's centre.
+  const aimPoint = [p2[0] + 0.55, 1.5, p2[2]];
+  const dir = [aimPoint[0] - 0, 0, aimPoint[2] - 6];
+  const dl = Math.hypot(dir[0], dir[2]);
+  m1.send({ type: "fire", origin: [0, 1.5, 6],
+    direction: [dir[0] / dl, 0, dir[2] / dl] });
+  const edgeHit = await m1.waitFor("hit_confirmed", 4000,
+    (m) => m.shooter === "P1").catch(() => null);
+  check("edge-of-circle shot (0.55 m off centre) hits with 0.60 m radius",
+    !!edgeHit && edgeHit.target === "P2" && edgeHit.headshot === false);
+  // Headshot still works: aim 0.4 m above centre.
+  await sleep(500);
+  const hsDir = [p2[0], 0.4, p2[2] - 6];
+  const hl = Math.hypot(hsDir[0], hsDir[1], hsDir[2]);
+  m1.send({ type: "fire", origin: [0, 1.5, 6],
+    direction: [hsDir[0] / hl, hsDir[1] / hl, hsDir[2] / hl] });
+  const hsHit = await m1.waitFor("hit_confirmed", 4000,
+    (m) => m.shooter === "P1").catch(() => null);
+  check("headshot zone still hits (damage 36)", !!hsHit &&
+    hsHit.headshot === true && hsHit.damage === 36);
+  m1.close();
+  m2.close();
+}
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

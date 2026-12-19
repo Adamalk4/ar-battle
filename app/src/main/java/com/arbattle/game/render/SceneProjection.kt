@@ -20,7 +20,9 @@ data class ProjectedOpponent(
      * below the FOV arrows down, not up. Default points up.
      */
     val arrowDirX: Float = 0f,
-    val arrowDirY: Float = -1f
+    val arrowDirY: Float = -1f,
+    /** Visual circle radius (px) matching the 0.60 m server hit sphere. */
+    val markerRadiusPx: Float = 0f
 )
 
 /** One loot item projected to screen space for the canvas overlay. */

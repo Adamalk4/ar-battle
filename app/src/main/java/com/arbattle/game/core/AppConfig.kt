@@ -23,7 +23,13 @@ object AppConfig {
     const val WEAPON_RANGE_M = 25f
 
     /** Radius of the virtual player marker used for hit detection, in metres. */
-    const val PLAYER_MARKER_RADIUS_M = 0.45f
+    const val PLAYER_MARKER_RADIUS_M = 0.6f
+
+    /** Joystick movement arena: horizontal radius (m) from arena centre. */
+    const val ARENA_RADIUS_M = 9f
+
+    /** Joystick run speed (m/s); the server caps pose speed at 4 m/s. */
+    const val MOVE_SPEED_MPS = 3.2f
 
     /** How far a virtual target may drift from the arena centre before it is culled. */
     const val TARGET_SPAWN_RADIUS_M = 12f

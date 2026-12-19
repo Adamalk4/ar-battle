@@ -42,7 +42,7 @@ export interface Env {
 // ---------------------------------------------------------------------------
 
 const CONFIG = {
-  server_version: "0.3.0",
+  server_version: "0.3.1",
   max_health: 100,
   // Phase 1 real-FPS tuning. damage_per_hit is kept as the legacy alias of
   // body_damage so older clients reading it get the body-shot value.
@@ -56,7 +56,12 @@ const CONFIG = {
   respawn_enabled: true,
   respawn_delay_ms: 2_500,
   weapon_range_m: 25.0,
-  player_marker_radius_m: 0.45,
+  player_marker_radius_m: 0.6,
+  // Joystick movement (v0.3.1): players run inside a 9 m arena circle;
+  // server caps pose speed at 4 m/s (clients run at 3.2 m/s).
+  arena_radius_m: 9,
+  max_move_speed_mps: 4,
+  move_speed_mps: 3.2,
   health_pickup_count: 3,
   pickup_heal_amount: 25,
   score_per_hit: 100,
@@ -228,6 +233,12 @@ interface Player {
   respawnAt: number | null;
   syncPos: Vec3 | null;
   syncYaw: number | null;
+  /** Last accepted pose time (ms) for the anti-teleport speed cap. */
+  lastPoseAt?: number | null;
+  /** After a server teleport (spawn/respawn/round reset), pose positions
+   * are ignored until this time so a stale client pose cannot drag the
+   * player back; yaw/aim still update. */
+  poseGraceUntil?: number | null;
   connId: string;
   /** VS team; null in FFA. */
   team: Team | null;
@@ -333,6 +344,8 @@ function newPlayer(
     respawnAt: null,
     syncPos: null,
     syncYaw: null,
+    lastPoseAt: null,
+    poseGraceUntil: null,
     connId,
     team: null,
     teamSlot: null,
@@ -398,6 +411,27 @@ function applySpawn(room: RoomState | null, p: Player): void {
   p.position = spawnPositionFor(room, p);
   p.yaw = spawnYawFor(room, p);
   p.aim = aimFromYaw(p.yaw);
+  p.lastPoseAt = Date.now();
+  p.poseGraceUntil = Date.now() + POSE_GRACE_MS;
+}
+
+/** Grace after a server teleport where pose positions are ignored. */
+const POSE_GRACE_MS = 800;
+
+/**
+ * Clamp a claimed pose position into the arena: horizontal radius
+ * CONFIG.arena_radius_m from centre, eye height 0.8-2.2 m. Spawns (6 m
+ * ring / VS x=+-6,z=+-4.5 => r=7.5) and loot (3 m) stay inside.
+ */
+function clampToArena(pos: Vec3): Vec3 {
+  const r = Math.hypot(pos[0], pos[2]);
+  const max = CONFIG.arena_radius_m;
+  const scale = r > max ? max / r : 1;
+  return [
+    pos[0] * scale,
+    Math.min(2.2, Math.max(0.8, pos[1])),
+    pos[2] * scale,
+  ];
 }
 
 function playerJson(
@@ -1490,7 +1524,38 @@ export class Room extends DurableObject<Env> {
     if (!slot) return;
     const pos = readVec3(msg.pos);
     if (pos === null) return; // non-finite pose: ignore, keep last good
-    slot.position = pos;
+    const now = Date.now();
+    // Movement validation (joystick running): clamp into the arena, then
+    // cap the step by elapsed time so a pose claim cannot teleport.
+    // Legit clients run at 3.2 m/s and pose at ~10 Hz (0.32 m steps);
+    // the cap is 4 m/s + 0.15 m slack per pose for jitter, with the
+    // elapsed-time credit capped at 0.2 s so idling cannot bank a
+    // teleport.
+    const desired = clampToArena(pos);
+    if (now < (slot.poseGraceUntil ?? 0)) {
+      // Just teleported by the server (spawn/respawn/round): keep the
+      // spawn position until the client adopts it from state.
+    } else {
+      const dtSec = Math.min(
+        0.2,
+        Math.max(0, (now - (slot.lastPoseAt ?? now)) / 1000),
+      );
+      const maxStep = CONFIG.max_move_speed_mps * dtSec + 0.15;
+      const dx = desired[0] - slot.position[0];
+      const dz = desired[2] - slot.position[2];
+      const step = Math.hypot(dx, dz);
+      if (step <= maxStep) {
+        slot.position = desired;
+      } else {
+        const k = maxStep / step;
+        slot.position = clampToArena([
+          slot.position[0] + dx * k,
+          desired[1],
+          slot.position[2] + dz * k,
+        ]);
+      }
+    }
+    slot.lastPoseAt = now;
     slot.yaw = readYaw(msg.yaw);
     const aim = readVec3(msg.aim ?? msg.direction);
     slot.aim = aim !== null ? normalize(aim) : aimFromYaw(slot.yaw);
@@ -1958,6 +2023,8 @@ export class Room extends DurableObject<Env> {
         p.position = spawnPoint(p.spawnIndex);
         p.yaw = spawnYaw(p.spawnIndex);
         p.aim = aimFromYaw(p.yaw);
+        p.lastPoseAt = now;
+        p.poseGraceUntil = now + POSE_GRACE_MS;
         changed = true;
       }
     }

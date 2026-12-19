@@ -747,6 +747,14 @@ object Protocol {
                 ),
                 defaults.playerMarkerRadiusM.toDouble()
             ).toFloat().coerceIn(0.05f, 2f),
+            arenaRadiusM = sanitize(
+                json.optDouble("arena_radius_m", defaults.arenaRadiusM.toDouble()),
+                defaults.arenaRadiusM.toDouble()
+            ).toFloat().coerceIn(3f, 50f),
+            moveSpeedMps = sanitize(
+                json.optDouble("move_speed_mps", defaults.moveSpeedMps.toDouble()),
+                defaults.moveSpeedMps.toDouble()
+            ).toFloat().coerceIn(0.5f, 20f),
             healthPickupCount = json.optInt("health_pickup_count", defaults.healthPickupCount)
                 .coerceIn(0, 50),
             pickupHealAmount = json.optInt("pickup_heal_amount", defaults.pickupHealAmount)

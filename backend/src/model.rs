@@ -31,6 +31,12 @@ pub struct MatchConfig {
     pub respawn_delay_ms: u64,
     pub weapon_range_m: f32,
     pub player_marker_radius_m: f32,
+    /// Joystick movement arena: horizontal radius (m) players may run in.
+    pub arena_radius_m: f32,
+    /// Server anti-teleport cap on pose speed (m/s).
+    pub max_move_speed_mps: f32,
+    /// Client joystick run speed (m/s).
+    pub move_speed_mps: f32,
     pub health_pickup_count: u32,
     pub pickup_heal_amount: i32,
     pub score_per_hit: i32,
@@ -213,7 +219,7 @@ pub fn vs_spawn_yaw(team: &str) -> f32 {
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
-            server_version: "0.3.0",
+            server_version: "0.3.1",
             max_health: 100,
             damage_per_hit: 18,
             body_damage: 18,
@@ -225,7 +231,10 @@ impl Default for MatchConfig {
             respawn_enabled: true,
             respawn_delay_ms: 2_500,
             weapon_range_m: 25.0,
-            player_marker_radius_m: 0.45,
+            player_marker_radius_m: 0.6,
+            arena_radius_m: 9.0,
+            max_move_speed_mps: 4.0,
+            move_speed_mps: 3.2,
             health_pickup_count: 3,
             pickup_heal_amount: 25,
             score_per_hit: 100,
@@ -337,8 +346,12 @@ pub struct PlayerSlot {
     pub last_shot: Instant,
     /// When a downed player respawns (None when not waiting).
     pub respawn_at: Option<Instant>,
-    /// Last accepted pose time, for the ~30/s pose spam cap.
+    /// Last accepted pose time, for the ~30/s pose spam cap and the
+    /// anti-teleport speed cap.
     pub last_pose_at: Option<Instant>,
+    /// After a server teleport (spawn/respawn/round reset), pose
+    /// positions are ignored until this instant (yaw/aim still update).
+    pub pose_grace_until: Option<Instant>,
     /// Channel used to push messages to this player's WebSocket.
     pub tx: UnboundedSender<String>,
 }
@@ -380,6 +393,7 @@ impl PlayerSlot {
             last_shot: Instant::now() - Duration::from_secs(60),
             respawn_at: None,
             last_pose_at: None,
+            pose_grace_until: None,
             tx,
         }
     }
@@ -436,6 +450,23 @@ impl PlayerSlot {
         self.position = self.spawn_pos;
         self.yaw = spawn_yaw(spawn_index);
         self.aim = aim_from_yaw(self.yaw);
+        self.mark_teleported();
+    }
+
+    /// Clamps a claimed pose position into the movement arena
+    /// (horizontal radius + eye height), mirroring the Cloudflare server.
+    pub fn clamp_to_arena(pos: Vec3, arena_radius_m: f32) -> Vec3 {
+        let r = (pos[0] * pos[0] + pos[2] * pos[2]).sqrt();
+        let scale = if r > arena_radius_m { arena_radius_m / r } else { 1.0 };
+        [pos[0] * scale, pos[1].clamp(0.8, 2.2), pos[2] * scale]
+    }
+
+    /// Records a server teleport: stale client poses cannot drag the
+    /// player back for POSE_GRACE, and the speed cap restarts here.
+    pub fn mark_teleported(&mut self) {
+        let now = Instant::now();
+        self.last_pose_at = Some(now);
+        self.pose_grace_until = Some(now + Duration::from_millis(800));
     }
 
     /// Places the player at their Mode VS team spawn. `slot` is the index
@@ -446,6 +477,7 @@ impl PlayerSlot {
         self.position = self.spawn_pos;
         self.yaw = vs_spawn_yaw(&team);
         self.aim = aim_from_yaw(self.yaw);
+        self.mark_teleported();
     }
 
     /// Applies damage with armor absorbing first (Mode VS; armor is 0 in
@@ -479,6 +511,7 @@ impl PlayerSlot {
         self.position = self.spawn_pos;
         self.yaw = spawn_yaw(self.spawn_index);
         self.aim = aim_from_yaw(self.yaw);
+        self.mark_teleported();
     }
 
     /// Rematch reset back to lobby defaults (pistol, full mag). Mode VS

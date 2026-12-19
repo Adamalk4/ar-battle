@@ -49,6 +49,12 @@ data class GameConfig(
     /** Radius of the virtual player marker used for hit detection. */
     val playerMarkerRadiusM: Float = AppConfig.PLAYER_MARKER_RADIUS_M,
 
+    /** Joystick movement arena radius (m), from server config. */
+    val arenaRadiusM: Float = AppConfig.ARENA_RADIUS_M,
+
+    /** Joystick run speed (m/s), from server config. */
+    val moveSpeedMps: Float = AppConfig.MOVE_SPEED_MPS,
+
     /** Number of virtual health pickups spawned per round. */
     val healthPickupCount: Int = 3,
 

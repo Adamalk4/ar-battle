@@ -457,6 +457,10 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
     // ------------------------------------------------------------------ UI listener
 
+    override fun onJoystickMoved(x: Float, y: Float) {
+        gameManager.setJoystick(x, y)
+    }
+
     override fun onFirePressed() {
         when (gameManager.fire()) {
             GameManager.FireResult.FIRED -> {

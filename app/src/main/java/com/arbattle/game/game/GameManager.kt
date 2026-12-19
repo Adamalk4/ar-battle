@@ -80,6 +80,66 @@ class GameManager(
     private var lastPickupCheckMs = 0L
     private var targetSeed: Long = 0L
 
+    // ---- Joystick movement (v0.3.1) ----
+    // moveOffset is in ARENA space (XZ), added on top of the spawn-anchored
+    // camera position. The pose broadcast, projection eye, fire origin and
+    // aim checks all use the offset eye, so strafing shifts the marker
+    // parallax locally and moves our circle on everyone else's screen.
+    @Volatile private var moveOffset = Vector3.ZERO
+    @Volatile private var joyX = 0f   // strafe right -1..1
+    @Volatile private var joyY = 0f   // forward -1..1
+    private var lastMoveMs = 0L
+    private var lastSpawnSeen: Vector3? = null
+    private var wasDown = false
+    private var lastPhaseSeen: MatchPhase? = null
+
+    /** UI joystick: x = strafe right, y = forward, each -1..1. */
+    fun setJoystick(x: Float, y: Float) {
+        joyX = x.coerceIn(-1f, 1f)
+        joyY = y.coerceIn(-1f, 1f)
+    }
+
+    private fun eyePosition(snapshot: ARTrackingManager.PoseSnapshot): Vector3 =
+        snapshot.position +
+            sceneModel.arenaTransform.directionToLocal(moveOffset)
+
+    /** Integrates joystick movement; called from the projection loop. */
+    private fun stepMovement(snapshot: ARTrackingManager.PoseSnapshot) {
+        val now = System.currentTimeMillis()
+        val dt = if (lastMoveMs == 0L) 0f
+            else ((now - lastMoveMs) / 1000f).coerceIn(0f, 0.1f)
+        lastMoveMs = now
+        val state = matchManager.state.value
+        if (dt == 0f || (joyX == 0f && joyY == 0f)) return
+        if (state.phase != MatchPhase.PLAYING && state.phase != MatchPhase.BUY) return
+        if (!state.isLocalAlive) return
+        val config = state.config
+        // Relative to arena aim yaw: forward = [-sin, -cos], right = [cos, -sin].
+        val aimYaw = snapshot.yaw + sceneModel.arenaTransform.yaw
+        val fx = -sin(aimYaw); val fz = -cos(aimYaw)
+        val rx = cos(aimYaw); val rz = -sin(aimYaw)
+        val mag = sqrt(joyX * joyX + joyY * joyY).coerceAtMost(1f)
+        val scale = config.moveSpeedMps * dt *
+            if (mag > 0f) mag / sqrt(joyX * joyX + joyY * joyY) else 0f
+        var next = Vector3(
+            moveOffset.x + (fx * joyY + rx * joyX) * scale,
+            0f,
+            moveOffset.z + (fz * joyY + rz * joyX) * scale
+        )
+        // Clamp the resulting arena position into the arena circle.
+        val arenaPos = sceneModel.arenaTransform.toArena(
+            snapshot.position + sceneModel.arenaTransform.directionToLocal(next)
+        )
+        val r = sqrt(arenaPos.x * arenaPos.x + arenaPos.z * arenaPos.z)
+        if (r > config.arenaRadiusM && r > 0.001f) {
+            val k = config.arenaRadiusM / r
+            val clamped = Vector3(arenaPos.x * k, arenaPos.y, arenaPos.z * k)
+            next = clamped - sceneModel.arenaTransform.toArena(snapshot.position)
+            next = Vector3(next.x, 0f, next.z)
+        }
+        moveOffset = next
+    }
+
     /** Outcome of a FIRE tap, so the UI can play the right sound/animation. */
     enum class FireResult { FIRED, EMPTY, RELOADING, COOLDOWN, UNAVAILABLE }
 
@@ -117,6 +177,39 @@ class GameManager(
                 sceneModel.enemyVisible =
                     state.phase == MatchPhase.PLAYING && living.isNotEmpty()
                 offlinePractice = !multiplayer.isConnected
+                // Joystick offset resets when the server teleports us:
+                // new spawn, respawn (down -> alive), or a fresh round
+                // (buy/countdown entry). Otherwise adopt big server
+                // corrections (arena clamp) so we never fight the server.
+                val spawn = state.spawnPosition
+                val down = !state.isLocalAlive
+                val freshRound = state.phase != lastPhaseSeen &&
+                    (state.phase == MatchPhase.BUY ||
+                        state.phase == MatchPhase.COUNTDOWN)
+                if (spawn != null && lastSpawnSeen != null && spawn != lastSpawnSeen ||
+                    (wasDown && !down) || freshRound
+                ) {
+                    moveOffset = Vector3.ZERO
+                } else if (state.phase == MatchPhase.PLAYING ||
+                    state.phase == MatchPhase.BUY
+                ) {
+                    val snapshot = trackingManager.currentSnapshot()
+                    if (snapshot.isTracking) {
+                        val ours = sceneModel.arenaTransform
+                            .toArena(eyePosition(snapshot))
+                        val server = state.localPlayer.arenaPosition
+                        val dx = server.x - ours.x
+                        val dz = server.z - ours.z
+                        if (dx * dx + dz * dz > 1.44f) {
+                            moveOffset = Vector3(
+                                moveOffset.x + dx, 0f, moveOffset.z + dz
+                            )
+                        }
+                    }
+                }
+                if (spawn != null) lastSpawnSeen = spawn
+                wasDown = down
+                lastPhaseSeen = state.phase
             }
         }
     }
@@ -126,7 +219,7 @@ class GameManager(
     override fun localPose(): Pair<Vector3, Float>? {
         val snapshot = trackingManager.currentSnapshot()
         if (!snapshot.isTracking) return null
-        return snapshot.position to snapshot.yaw
+        return eyePosition(snapshot) to snapshot.yaw
     }
 
     // ------------------------------------------------------------------ firing
@@ -161,7 +254,7 @@ class GameManager(
         val transform = sceneModel.arenaTransform
 
         // Muzzle slightly in front of the camera so the beam does not start at the eye.
-        val localOrigin = snapshot.position + snapshot.forward * MUZZLE_OFFSET_M
+        val localOrigin = eyePosition(snapshot) + snapshot.forward * MUZZLE_OFFSET_M
         val localDirection = snapshot.forward
 
         val arenaOrigin = transform.toArena(localOrigin)
@@ -198,7 +291,7 @@ class GameManager(
     /**
      * True when the crosshair is on the opponent: the angle between the camera
      * forward and the opponent marker is within the server hit tolerance plus
-     * the marker's angular radius (0.055 rad + asin(0.45 / distance)).
+     * the marker's angular radius (0.055 rad + asin(0.60 / distance)).
      */
     fun isAimOnOpponent(): Boolean =
         isAimOn(matchManager.state.value.enemies)
@@ -215,7 +308,7 @@ class GameManager(
         return players.any { enemy ->
             if (!enemy.isConnected || enemy.isDown || enemy.health <= 0) return@any false
             val enemyLocal = sceneModel.arenaTransform.toLocal(enemy.arenaPosition)
-            val toEnemy = enemyLocal - snapshot.position
+            val toEnemy = enemyLocal - eyePosition(snapshot)
             val distance = toEnemy.length()
             if (distance < 0.01f ||
                 distance > state.localPlayer.weaponSpec.rangeM) return@any false
@@ -247,7 +340,7 @@ class GameManager(
         var bestDistance = Float.MAX_VALUE
         for (item in state.loot) {
             val local = sceneModel.arenaTransform.toLocal(item.position)
-            val toLoot = local - snapshot.position
+            val toLoot = local - eyePosition(snapshot)
             val distance = toLoot.length()
             if (distance < 0.01f || distance > 8f || distance >= bestDistance) continue
             val cosAngle = snapshot.forward.normalized()
@@ -272,6 +365,8 @@ class GameManager(
         }
         val snapshot = trackingManager.currentSnapshot()
         if (!snapshot.isTracking) return SceneProjection()
+        stepMovement(snapshot)
+        val eye = eyePosition(snapshot)
         val forward = snapshot.forward.normalized()
         var right = forward.cross(Vector3.UP)
         if (right.lengthSquared() < 1e-6f) right = Vector3(1f, 0f, 0f)
@@ -284,7 +379,7 @@ class GameManager(
         val aimedLootId = lootAimTarget()?.id
 
         fun project(arenaPos: Vector3): Triple<Float, Float, Float> {
-            val rel = transform.toLocal(arenaPos) - snapshot.position
+            val rel = transform.toLocal(arenaPos) - eye
             val camZ = rel.dot(forward)
             val distance = rel.length()
             if (camZ < 0.3f) return Triple(cx, cy, distance)
@@ -293,7 +388,7 @@ class GameManager(
             return Triple(x, y, distance)
         }
         fun onScreen(x: Float, y: Float, arenaPos: Vector3): Boolean {
-            val rel = transform.toLocal(arenaPos) - snapshot.position
+            val rel = transform.toLocal(arenaPos) - eye
             // Marker centre must be inside the screen; just outside gets an
             // edge arrow instead of a clipped, label-less marker sliver.
             return rel.dot(forward) >= 0.3f &&
@@ -304,7 +399,7 @@ class GameManager(
         // below the FOV arrows down); behind, fall back to yaw bearing
         // (positive = left): (-sin(bearing), -cos(bearing)).
         fun arrowDir(arenaPos: Vector3, bearingRad: Float): Pair<Float, Float> {
-            val rel = transform.toLocal(arenaPos) - snapshot.position
+            val rel = transform.toLocal(arenaPos) - eye
             val (ux, uy) = if (rel.dot(forward) >= 0.3f) {
                 rel.dot(right) to -rel.dot(up)
             } else {
@@ -335,7 +430,12 @@ class GameManager(
                     isTeammate = isTeammate,
                     health = enemy.health,
                     arrowDirX = arrowX,
-                    arrowDirY = arrowY
+                    arrowDirY = arrowY,
+                    // Circle diameter = angular size of the hit sphere,
+                    // floored in the overlay so far enemies stay big.
+                    markerRadiusPx = if (distance > 0.01f) {
+                        state.config.playerMarkerRadiusM / distance * focal
+                    } else 0f
                 )
             }
         val loot = (if (state.isVs) emptyList() else state.loot).map { item ->
@@ -359,7 +459,7 @@ class GameManager(
         snapshot: com.arbattle.game.ar.ARTrackingManager.PoseSnapshot
     ): Float? {
         val local = sceneModel.arenaTransform.toLocal(arenaPos)
-        val delta = local - snapshot.position
+        val delta = local - eyePosition(snapshot)
         if (delta.lengthSquared() < 0.0001f) return null
         val yawTo = atan2(-delta.x, -delta.z)
         return ArenaTransform.yawDelta(yawTo, snapshot.yaw)
@@ -488,6 +588,7 @@ class GameManager(
 
     /** Resets everything between matches. */
     fun resetForNewMatch(seed: Long = System.nanoTime()) {
+        moveOffset = Vector3.ZERO
         targetSeed = seed
         clearRound()
         scoreSystem.reset()

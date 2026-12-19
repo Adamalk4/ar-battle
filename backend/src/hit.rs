@@ -129,7 +129,7 @@ pub fn shot_damage(
 mod tests {
     use super::*;
 
-    const RADIUS: f32 = 0.45;
+    const RADIUS: f32 = 0.6;
     const RANGE: f32 = 25.0;
     const TOL: f32 = 0.055;
 
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn tolerance_alone_hits_beyond_marker_radius() {
-        // 1.0 m lateral at 20 m: outside the 0.45 m sphere, but the aim
+        // 1.0 m lateral at 20 m: outside the 0.6 m sphere, but the aim
         // angle atan(1/20) ≈ 0.050 rad is inside the 0.055 tolerance.
         let origin = [0.0, 0.0, 0.0];
         let dir = [0.0, 0.0, -1.0];
@@ -191,8 +191,8 @@ mod tests {
         let dir = [0.0, 0.0, -1.0];
         let target = [0.0, 0.0, -8.0];
         let hit = ray_intersect_sphere(origin, dir, target, RADIUS).unwrap();
-        // Entry point is 8 - 0.45 = 7.55 along the ray.
-        assert!((hit - 7.55).abs() < 1e-3);
+        // Entry point is 8 - 0.6 = 7.4 along the ray.
+        assert!((hit - 7.4).abs() < 1e-3);
     }
 
     #[test]

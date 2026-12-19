@@ -103,28 +103,55 @@ class OpponentOverlayView @JvmOverloads constructor(
                 }
                 continue
             }
-            val r = 20f * density
+            // Big target circle matching the 0.60 m hit sphere; floored
+            // at 36dp radius so far enemies stay clearly visible.
+            val r = maxOf(opp.markerRadiusPx, 36f * density)
+                .coerceAtMost(180f * density)
             val markerColor = if (opp.isTeammate) {
                 Color.rgb(64, 156, 255)
             } else {
                 Color.rgb(255, 59, 48)
             }
-            stroke.color = markerColor
-            stroke.strokeWidth = 3f * density
-            canvas.drawCircle(opp.screenX, opp.screenY, r, stroke)
+            // Translucent fill so the circle reads as a target zone.
             fill.color = Color.argb(
-                120,
+                52,
                 Color.red(markerColor), Color.green(markerColor), Color.blue(markerColor)
             )
-            canvas.drawCircle(opp.screenX, opp.screenY, 4f * density, fill)
+            canvas.drawCircle(opp.screenX, opp.screenY, r, fill)
+            stroke.color = markerColor
+            stroke.strokeWidth = 4f * density
+            canvas.drawCircle(opp.screenX, opp.screenY, r, stroke)
+            // HP arc just inside the ring (gold enemy / green teammate).
+            stroke.color = if (opp.isTeammate) {
+                Color.rgb(46, 230, 168)
+            } else {
+                Color.rgb(255, 209, 102)
+            }
+            stroke.strokeWidth = 5f * density
+            val arcR = r - 7f * density
+            rect.set(
+                opp.screenX - arcR, opp.screenY - arcR,
+                opp.screenX + arcR, opp.screenY + arcR
+            )
+            canvas.drawArc(
+                rect, -90f,
+                360f * opp.healthRatio.coerceIn(0f, 1f), false, stroke
+            )
+            // Headshot zone: gold dot in the upper part of the circle
+            // (server: hit >0.22 m above centre of the 0.60 m sphere).
+            val headY = opp.screenY - r * 0.58f
+            val headR = r * 0.24f
+            fill.color = Color.argb(90, 255, 209, 102)
+            canvas.drawCircle(opp.screenX, headY, headR, fill)
+            stroke.color = Color.rgb(255, 209, 102)
+            stroke.strokeWidth = 3f * density
+            canvas.drawCircle(opp.screenX, headY, headR, stroke)
+            fill.color = Color.rgb(255, 209, 102)
+            canvas.drawCircle(opp.screenX, headY, headR * 0.34f, fill)
             text.color = if (opp.isTeammate) Color.rgb(140, 200, 255) else Color.WHITE
             text.textSize = 12f * density
             canvas.drawText(
-                if (opp.isTeammate) {
-                    "♥ ${opp.name} ${opp.health}HP"
-                } else {
-                    "${opp.name} ${"%.0f".format(opp.distanceM)}m"
-                },
+                "${opp.name} ${opp.health}HP ${"%.0f".format(opp.distanceM)}m",
                 opp.screenX, opp.screenY - r - 16f * density, text
             )
             // HP bar.

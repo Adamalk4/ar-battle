@@ -222,7 +222,7 @@
     background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.2); }
   #shareRow a:active { transform:scale(.98); }
   #menuBtn { position:fixed; z-index:41; left:calc(env(safe-area-inset-left) + 12px);
-    bottom:calc(env(safe-area-inset-bottom) + 14px); flex:none; width:auto; padding:11px 18px;
+    top:calc(env(safe-area-inset-top) + 116px); flex:none; width:auto; padding:11px 18px;
     border-radius:999px; display:none; background:rgba(8,12,28,.8); }
 
   #fire { position:fixed; z-index:35; right:calc(env(safe-area-inset-right) + 22px);
@@ -256,11 +256,23 @@
   #oppLayer, #lootLayer { position:fixed; inset:0; pointer-events:none; }
   #oppLayer { z-index:19; } #lootLayer { z-index:19; }
   .oppMarker { position:absolute; transform:translate(-50%,-50%); text-align:center; display:none; }
-  .oppMarker .ring { margin:0 auto; border:3px solid #ff5468; border-radius:50%;
-    background:radial-gradient(circle, rgba(255,84,104,.28) 0%, rgba(255,84,104,.06) 65%, transparent 72%);
-    box-shadow:0 0 18px rgba(255,84,104,.55), inset 0 0 14px rgba(255,84,104,.35); position:relative; }
-  .oppMarker .ring:after { content:""; position:absolute; left:50%; top:50%; width:22%; height:22%;
-    border:2px solid rgba(255,255,255,.9); border-radius:50%; transform:translate(-50%,-50%); }
+  .oppMarker .ring { margin:0 auto; border:4px solid #ff5468; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,84,104,.30) 0%, rgba(255,84,104,.08) 65%, transparent 72%);
+    box-shadow:0 0 22px rgba(255,84,104,.6), inset 0 0 16px rgba(255,84,104,.4); position:relative; }
+  /* HP arc just inside the ring: --hp is 0..100, set from JS. */
+  .oppMarker .ring:before { content:""; position:absolute; inset:2px; border-radius:50%;
+    background:conic-gradient(from -90deg, rgba(255,209,102,.95) calc(var(--hp,100) * 1%), rgba(255,255,255,.14) 0);
+    -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+    mask:radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); }
+  .oppMarker.friendly .ring:before {
+    background:conic-gradient(from -90deg, rgba(46,230,168,.95) calc(var(--hp,100) * 1%), rgba(255,255,255,.14) 0); }
+  /* Headshot zone: gold dot in the upper part of the circle (server counts
+     a hit >0.22 m above centre of the 0.60 m radius as headshot). */
+  .oppMarker .head { position:absolute; left:50%; top:21%; width:24%; height:24%;
+    border:3px solid #ffd166; background:rgba(255,209,102,.35); border-radius:50%;
+    transform:translate(-50%,-50%); box-shadow:0 0 10px rgba(255,209,102,.8); }
+  .oppMarker .head:after { content:""; position:absolute; left:50%; top:50%; width:34%; height:34%;
+    background:#ffd166; border-radius:50%; transform:translate(-50%,-50%); }
   .oppMarker .tag { margin-top:4px; font-size:13px; font-weight:700; text-shadow:0 1px 5px #000; white-space:nowrap; }
   .oppMarker .hpbar { width:64px; height:6px; margin:3px auto 0; border-radius:3px;
     background:rgba(255,255,255,.25); overflow:hidden; }
@@ -407,6 +419,27 @@
     text-shadow:0 6px 40px rgba(0,0,0,.85); }
   #roundBannerSub { font-size:20px; font-weight:800; margin-top:6px;
     text-shadow:0 3px 16px rgba(0,0,0,.9); }
+  /* Virtual joystick (bottom-left): run/strafe relative to aim direction. */
+  #joy { position:fixed; z-index:37; display:none; touch-action:none;
+    left:calc(env(safe-area-inset-left) + 22px);
+    bottom:calc(env(safe-area-inset-bottom) + 26px);
+    width:128px; height:128px; border-radius:50%;
+    background:rgba(10,16,36,.45); border:2px solid rgba(255,255,255,.35);
+    box-shadow:inset 0 0 24px rgba(0,0,0,.5); }
+  #joyKnob { position:absolute; left:50%; top:50%; width:54px; height:54px;
+    border-radius:50%; transform:translate(-50%,-50%); pointer-events:none;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(160,190,255,.75));
+    border:2px solid rgba(255,255,255,.85); box-shadow:0 6px 18px rgba(0,0,0,.55); }
+  #joyHint { position:absolute; left:50%; top:-24px; transform:translateX(-50%);
+    white-space:nowrap; font-size:12px; font-weight:800; color:#cfe6ff;
+    text-shadow:0 1px 5px #000; pointer-events:none; }
+  /* Sensor status pill: tap to (re)enable camera+motion mid-match. */
+  #sensorPill { position:fixed; z-index:38; display:none;
+    left:50%; transform:translateX(-50%);
+    bottom:calc(env(safe-area-inset-bottom) + 14px);
+    padding:8px 16px; border-radius:999px; font-size:13px; font-weight:900;
+    background:rgba(60,10,18,.88); border:2px solid #ff5468; color:#ffd7dc; }
+  #sensorPill.on { background:rgba(8,40,28,.85); border-color:#2ee6a8; color:#c9ffe9; }
   #friendlyMark { position:fixed; left:50%; top:calc(50% + 78px); transform:translateX(-50%);
     z-index:31; display:none; pointer-events:none; white-space:nowrap;
     background:rgba(10,40,70,.85); border:1px solid #38b6ff; color:#9be7ff;
@@ -638,7 +671,11 @@
     Pilih senjata di loadout sebelum START (host yang start, min. 2 pemain, maks 8 FFA).
     Mode <b>VS</b>: tim lawan tim, tiap ronde ada fase beli senjata pakai uang ($800 awal, kill +$300),
     yang duluan menang 4 ronde juara; gugur = nunggu ronde berikutnya, teman setim nggak bisa ditembak.
-    Tap <b>RELOAD</b> buat isi ulang, bidik tengah marker buat headshot (damage 2x).
+    Tap <b>RELOAD</b> buat isi ulang. Bulatan besar di badan lawan = target tembaknya;
+    titik <b style="color:#ffd166">emas di atas bulatan</b> = headshot (damage 2x).
+    <b>Joystick kiri bawah buat lari</b> (maju/mundur/geser ngikutin arah hadapmu) —
+    lari fisik beneran nggak kelacak di Safari iPad, jadi geraknya pakai joystick ini.
+    Bulatan lawan ikut pindah kalau dia lari, jadi bidiknya harus ngikutin terus!
     Loot di lantai (medkit/ammo/senjata) diambil pakai tombol <b>AMBIL</b> yang muncul pas crosshair dekat loot.<br><br>
     Biar kayak app: di Safari tap <b>Share</b> → <b>Add to Home Screen</b>.</div>
 </div>
@@ -649,6 +686,8 @@
 <button id="reloadBtn">⟳<br>RELOAD</button>
 <button id="pickupBtn">AMBIL</button>
 <button id="fire">FIRE</button>
+<div id="joy"><div id="joyHint">🕹 joystick buat lari</div><div id="joyKnob"></div></div>
+<button id="sensorPill" type="button">⚠️ Sensor mati — tap buat nyalain</button>
 <div id="miniLoadout"><span data-w="pistol">PISTOL</span><span data-w="smg">SMG</span><span data-w="sniper">SNIPER</span></div>
 <div id="demoBadge">DEMO — NGGAK NYAMBUNG SERVER</div>
 <div id="countdown"></div>
@@ -697,12 +736,12 @@ const els = {};
  "buyPanel","buyTitle","buyScore","buyCountdown","buyMoney","buyCurrent","shopGrid",
  "buyFeedback","buyRoster","buyDoneBtn","vsBar","vsMoney","vsArmor","vsMedkits","healBtn",
  "teamStatus","armorRow","myArmorFill","myArmorNum","killFeed","deadBanner",
- "versionLine","identityLine","hudIdentity",
+ "versionLine","identityLine","hudIdentity","joy","joyKnob","sensorPill",
  "roundBanner","roundBannerTitle","roundBannerSub","friendlyMark",
  "shareRow","shareBtn"].forEach(id => els[id] = $(id));
 
 const DEG = Math.PI / 180;
-const CLIENT_VERSION = "0.3.0";
+const CLIENT_VERSION = "0.3.1";
 // Demo is opt-in with exactly ?demo=1 and can never touch the network (send/connect guard).
 const IS_DEMO = new URLSearchParams(location.search).get("demo") === "1";
 // Defensive numeric helpers: malformed server data must never NaN-out the client.
@@ -754,7 +793,8 @@ let currentWeapon = "pistol";     // actually equipped (loot can change it mid-m
 // these; defaults match the shared spec so an older server still plays right.
 let config = { max_health:100, damage_per_hit:18, body_damage:18, headshot_damage:36,
   fire_cooldown_ms:450, match_duration_sec:120,
-  mag_size:12, reload_ms:1600, hit_tolerance_rad:0.055, target_radius_m:0.45,
+  mag_size:12, reload_ms:1600, hit_tolerance_rad:0.055, target_radius_m:0.6,
+  arena_radius_m:9, max_move_speed_mps:4, move_speed_mps:3.2,
   weapon_range_m:25 };
 // Only known numeric keys, range-clamped: a bad config (0 health, negative
 // cooldown, NaN tolerance) must not break HUD math or enable fire spam.
@@ -770,7 +810,9 @@ function mergeConfig(c) {
     hit_tolerance: [0.001, 1], tolerance_rad: [0.001, 1], hit_tolerance_deg: [0.1, 60],
     hit_angular_tolerance_rad: [0.001, 1],
     target_radius_m: [0.05, 3], target_radius: [0.05, 3], radius_m: [0.05, 3],
-    player_marker_radius_m: [0.05, 3], weapon_range_m: [1, 200] };
+    player_marker_radius_m: [0.05, 3], weapon_range_m: [1, 200],
+    arena_radius_m: [3, 50], max_move_speed_mps: [0.5, 20],
+    move_speed_mps: [0.5, 20] };
   for (const k in ranges)
     if (k in c) config[k] = clampNum(c[k], ranges[k][0], ranges[k][1], config[k]);
   if (c.weapons && typeof c.weapons === "object") {   // per-weapon stats from server
@@ -795,7 +837,9 @@ const hitTolerance = () => clampNum(config.hit_angular_tolerance_rad ??
   (config.hit_tolerance_deg != null ? config.hit_tolerance_deg * DEG : 0.055), 0.001, 1, 0.055);
 const targetRadius = () => clampNum(config.player_marker_radius_m ??
   config.target_radius_m ?? config.target_radius ??
-  config.radius_m ?? 0.45, 0.05, 3, 0.45);
+  config.radius_m ?? 0.6, 0.05, 3, 0.6);
+const arenaRadius = () => clampNum(config.arena_radius_m, 3, 50, 9);
+const moveSpeed = () => clampNum(config.move_speed_mps, 0.5, 20, 3.2);
 // Effective weapon stats: spec defaults, overridden by config.weapons[w].
 // Flat legacy config (mag_size etc.) only overrides pistol, so an old/generic
 // config can never shrink an SMG mag to 12 after a loot pickup.
@@ -1031,18 +1075,17 @@ const myPitch = () => Math.asin(clamp(forward[1], -1, 1));
 // (tau 30 ms, wrap-aware) so finger jitter doesn't shake the crosshair.
 let dragging = null, targetYaw = 0, targetPitch = 0, lastDragStepAt = 0;
 addEventListener("pointerdown", e => {
-  if (e.target.closest("#panel, button, input, #endbox, #buyPanel")) return;
+  if (e.target.closest("#panel, button, input, #endbox, #buyPanel, #joy")) return;
   dragging = { x: e.clientX, y: e.clientY };
 });
 addEventListener("pointermove", e => {
   if (!dragging || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
   const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
   dragging = { x: e.clientX, y: e.clientY };
-  if (useSensor) { // take over from sensor, starting from current heading
-    manualYaw = targetYaw = myYaw(); manualPitch = targetPitch = myPitch();
-    useSensor = false;
-    els.sensorHint.textContent = "Mode bidik geser layar. Tap tombol kamera+gerak buat balik pakai sensor.";
-  }
+  // Sensor mode: drags are IGNORED for aiming. (v0.3.0 bug: any touch-drag
+  // permanently switched sensor -> manual, so the marker froze mid-screen
+  // while the player kept rotating the iPad.) Aim by rotating the device.
+  if (useSensor) return;
   targetYaw = wrapAngle(targetYaw - dx * 0.005); // drag right = turn right (yaw decreases, Android convention)
   targetPitch = clamp(targetPitch - dy * 0.005, -1.2, 1.2);
 });
@@ -1123,14 +1166,49 @@ els.sensorBtn.addEventListener("click", enableCameraAndMotion);
 function toArena(p) { const r = rotYaw(tf.yaw, p); return [r[0]+tf.t[0], r[1]+tf.t[1], r[2]+tf.t[2]]; }
 function toLocal(p) { return rotYaw(-tf.yaw, [p[0]-tf.t[0], p[1]-tf.t[1], p[2]-tf.t[2]]); }
 
-// Own arena position: server spawn when provided, else the legacy virtual offset.
-function myArenaPos() { return spawnPosition ? spawnPosition.slice() : toArena(LOCAL_POS); }
+// Own arena position: starts at the server spawn, then the joystick moves
+// it (myPos). Server state corrects it after respawn/round resets.
+let myPos = null;
+function myArenaPos() {
+  if (myPos) return myPos.slice();
+  return spawnPosition ? spawnPosition.slice() : toArena(LOCAL_POS);
+}
+function clampMyPos() {
+  if (!myPos) return;
+  const r = Math.hypot(myPos[0], myPos[2]), max = arenaRadius();
+  if (r > max) { myPos[0] *= max / r; myPos[2] *= max / r; }
+  myPos[1] = clamp(myPos[1], 0.8, 2.2);
+}
 function applySpawn(spawn) {
   const sp = vec3(spawn, null);
   if (!sp) return false;
   spawnPosition = [clamp(sp[0], -500, 500), clamp(sp[1], -50, 100), clamp(sp[2], -500, 500)];
+  myPos = spawnPosition.slice();
   tf.t = [spawnPosition[0], spawnPosition[1] - LOCAL_POS[1], spawnPosition[2]];
   return true;
+}
+// Joystick vector: x = strafe right, y = forward, each -1..1 (magnitude <= 1).
+const joyVec = { x: 0, y: 0 };
+const keyVec = { x: 0, y: 0 };
+let lastMoveAt = 0;
+function stepMovement(now) {
+  const dt = lastMoveAt ? clamp((now - lastMoveAt) / 1000, 0, 0.1) : 0;
+  lastMoveAt = now;
+  const vx = clamp(joyVec.x + keyVec.x, -1, 1);
+  const vy = clamp(joyVec.y + keyVec.y, -1, 1);
+  if (!dt || (vx === 0 && vy === 0)) return;
+  if (phase !== "playing" && phase !== "buy") return;
+  if (iAmDeadVs()) return;
+  if (!myPos) myPos = myArenaPos();
+  // Move relative to arena aim yaw: forward = [-sin, -cos], right = [cos, -sin].
+  const aimYaw = wrapAngle(myYaw() + tf.yaw);
+  const fx = -Math.sin(aimYaw), fz = -Math.cos(aimYaw);
+  const rx = Math.cos(aimYaw), rz = -Math.sin(aimYaw);
+  const mag = Math.min(1, Math.hypot(vx, vy));
+  const scale = moveSpeed() * dt * (mag > 0 ? mag / Math.max(mag, Math.hypot(vx, vy)) : 0);
+  myPos[0] += (fx * vy + rx * vx) * scale;
+  myPos[2] += (fz * vy + rz * vx) * scale;
+  clampMyPos();
 }
 // Fallback spawn yaw (arena yaw facing centre/opponent) when the server did
 // not send spawn_yaw: VS team A faces +X (yaw -PI/2), team B faces -X (PI/2);
@@ -1671,7 +1749,7 @@ function startPose() {
     const pos = myArenaPos(), yaw = wrapAngle(myYaw() + tf.yaw);
     if (!pos.every(Number.isFinite) || !Number.isFinite(yaw)) return;
     lastPoseSentAt = now;
-    send({ type: "pose", pos, yaw, ts: now });
+    send({ type: "pose", pos, yaw, aim: rotYaw(tf.yaw, forward), ts: now });
   }, 100);
 }
 function stopPose() { if (poseTimer) clearInterval(poseTimer); poseTimer = null; }
@@ -2127,6 +2205,13 @@ function handle(m) {
           myReloading = p.reloading;
         }
         if (p.health !== undefined) setMyHealth(p.health);
+        // Server is authoritative for our position: adopt it when it is
+        // far from our joystick position (respawn teleport, arena clamp,
+        // round reset). Small gaps are just pose/state lag while running.
+        const serverPos = vec3(p.pos ?? p.position, null);
+        if (serverPos && myPos &&
+            Math.hypot(serverPos[0]-myPos[0], serverPos[2]-myPos[2]) > 1.2)
+          myPos = [serverPos[0], clamp(serverPos[1], 0.8, 2.2), serverPos[2]];
         // Respawn moves our spawn server-side; adopt the new origin.
         const sp = vec3(p.spawn_position, null);
         if (sp && (!spawnPosition || Math.hypot(sp[0]-spawnPosition[0], sp[2]-spawnPosition[2]) > 0.01)) {
@@ -2154,6 +2239,8 @@ function handle(m) {
       applyTeamScore(m.team_score);
       if (m.round !== undefined) round = Math.round(clampNum(m.round, 1, 999, round));
       if (Array.isArray(m.players)) m.players.forEach(notePlayer);
+      const selfBuy = (m.players || []).find(pl => pl && (pl.id ?? pl.player_id) === myId);
+      if (selfBuy) applySpawn(selfBuy.spawn_position ?? selfBuy.pos ?? selfBuy.position);
       myBuyDone = !!((players.get(myId) || {}).buy_done);
       enterBuyPhase(m.ends_in_ms ?? m.buy_time_left_ms ?? 15000);
       break;
@@ -2487,6 +2574,8 @@ function updateButtons() {
   if (phase === "buy") renderBuyPanel();
   else els.buyPanel.style.display = "none";
   els.viewmodel.classList.toggle("ingame", inGame);
+  els.joy.style.display = (inGame && phase !== "countdown") ? "block" : "none";
+  updateSensorPill();
   els.menuBtn.style.display = inGame ? "block" : "none";
   els.shareRow.style.display = inGame ? "none" : "flex";  // lobby only, even if menu opens mid-match
   els.demoBadge.style.display = IS_DEMO ? "block" : "none";
@@ -2635,12 +2724,78 @@ addEventListener("visibilitychange", () => {
 });
 addEventListener("pagehide", () => { stopPose(); releaseWakeLock(); });
 
+// ---------------------------------------------------------------- sensor pill + joystick
+let sensorPillSig = "";
+function updateSensorPill() {
+  const inGame = phase === "playing" || phase === "countdown" || phase === "buy";
+  const on = useSensor && sensorSeen;
+  const sig = inGame + "|" + on + "|" + useSensor;
+  if (sig === sensorPillSig) return;
+  sensorPillSig = sig;
+  els.sensorPill.style.display = inGame ? "block" : "none";
+  els.sensorPill.className = on ? "on" : "";
+  els.sensorPill.textContent = on
+    ? "🧭 Sensor gerak ON — putar iPad buat bidik"
+    : "⚠️ Sensor mati: marker nggak ngikut putaran! Tap buat nyalain (atau geser layar)";
+}
+els.sensorPill.addEventListener("click", () => { ensureAudio(); enableCameraAndMotion(); });
+// Joystick: pointer capture on the base, knob follows within radius.
+(function initJoystick() {
+  let joyPointer = null;
+  const setKnob = (dx, dy) => {
+    els.joyKnob.style.transform =
+      "translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))";
+  };
+  const update = e => {
+    const r = els.joy.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const max = r.width / 2 - 8;
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx *= max / len; dy *= max / len; }
+    setKnob(dx, dy);
+    joyVec.x = dx / max;
+    joyVec.y = -dy / max;               // push up = run forward
+    const mag = Math.hypot(joyVec.x, joyVec.y);
+    if (mag < 0.12) { joyVec.x = 0; joyVec.y = 0; }   // dead zone
+  };
+  els.joy.addEventListener("pointerdown", e => {
+    joyPointer = e.pointerId;
+    try { els.joy.setPointerCapture(e.pointerId); } catch (_) {}
+    ensureAudio(); update(e); e.preventDefault();
+  });
+  els.joy.addEventListener("pointermove", e => {
+    if (e.pointerId === joyPointer) update(e);
+  });
+  const end = e => {
+    if (e.pointerId !== joyPointer) return;
+    joyPointer = null; joyVec.x = 0; joyVec.y = 0; setKnob(0, 0);
+  };
+  els.joy.addEventListener("pointerup", end);
+  els.joy.addEventListener("pointercancel", end);
+  // Desktop/testing: WASD + arrows run too.
+  const keys = {};
+  const syncKeys = () => {
+    keyVec.x = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
+    keyVec.y = (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0);
+  };
+  addEventListener("keydown", e => {
+    if (e.target.closest("input")) return;
+    keys[String(e.key).toLowerCase()] = true; syncKeys();
+  });
+  addEventListener("keyup", e => {
+    keys[String(e.key).toLowerCase()] = false; syncKeys();
+  });
+})();
+
 // ---------------------------------------------------------------- markers (pooled DOM)
 function buildPools() {
   const oppPool = [], lootPool = [];
   for (let i = 0; i < 7; i++) {              // 8 FFA incl. self
     const root = document.createElement("div"); root.className = "oppMarker";
     const ring = document.createElement("div"); ring.className = "ring";
+    const head = document.createElement("div"); head.className = "head";
+    ring.appendChild(head);
     const tag = document.createElement("div"); tag.className = "tag";
     const hpbar = document.createElement("div"); hpbar.className = "hpbar";
     const hpFill = document.createElement("div"); hpbar.appendChild(hpFill);
@@ -2657,29 +2812,42 @@ function buildPools() {
   return { oppPool, lootPool };
 }
 const pools = buildPools();
-// Bearing/pitch of an arena point vs own forward (Android yaw convention:
-// yaw = atan2(-fx,-fz) decreases turning right, so screen-x uses -tan(dYaw)).
-function project(pos) {
-  const local = toLocal(pos);
-  const rel = [local[0]-LOCAL_POS[0], local[1]-LOCAL_POS[1], local[2]-LOCAL_POS[2]];
+// Pure projection: arena-space relative vector + arena aim yaw/pitch ->
+// screen position. Android yaw convention: yaw = atan2(-fx,-fz) decreases
+// turning right, so an opponent dead ahead has dYaw 0 (screen centre),
+// turning LEFT (aim yaw increases) moves the marker RIGHT (x grows), and
+// vice versa. Pitch up (aim pitch grows) moves the marker DOWN.
+// Exported on window.__arbattle for the projection harness.
+function projectPoint(rel, aimYaw, aimPitch, viewW, viewH) {
   const dist = Math.hypot(rel[0], rel[1], rel[2]);
   if (!Number.isFinite(dist) || dist < 0.001) return null;
   const markerYaw = Math.atan2(-rel[0], -rel[2]);
   const markerPitch = Math.atan2(rel[1], Math.hypot(rel[0], rel[2]));
-  const dYaw = wrapAngle(markerYaw - myYaw());
-  const dPitch = markerPitch - myPitch();
+  const dYaw = wrapAngle(markerYaw - aimYaw);
+  const dPitch = markerPitch - aimPitch;
   const hfov = 62 * DEG, vfov = 40 * DEG;    // approx iPad rear camera, landscape
-  const x = innerWidth/2 - Math.tan(dYaw) / Math.tan(hfov/2) * (innerWidth/2);
-  const y = innerHeight/2 - Math.tan(dPitch) / Math.tan(vfov/2) * (innerHeight/2);
-  const dot = clamp((rel[0]*forward[0] + rel[1]*forward[1] + rel[2]*forward[2]) / dist, -1, 1);
+  const x = viewW/2 - Math.tan(dYaw) / Math.tan(hfov/2) * (viewW/2);
+  const y = viewH/2 - Math.tan(dPitch) / Math.tan(vfov/2) * (viewH/2);
+  const cp = Math.cos(aimPitch);
+  const fwd = [-Math.sin(aimYaw)*cp, Math.sin(aimPitch), -Math.cos(aimYaw)*cp];
+  const dot = clamp((rel[0]*fwd[0] + rel[1]*fwd[1] + rel[2]*fwd[2]) / dist, -1, 1);
   return { dist, dYaw, dPitch, x, y, hfov, vfov, angle: Math.acos(dot),
     onScreen: Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 &&
       Number.isFinite(x) && Number.isFinite(y) };
 }
+function project(pos) {
+  const me = myArenaPos();
+  const rel = [pos[0]-me[0], pos[1]-me[1], pos[2]-me[2]];
+  return projectPoint(rel, wrapAngle(myYaw() + tf.yaw), myPitch(),
+    innerWidth, innerHeight);
+}
+window.__arbattle = { projectPoint, version: CLIENT_VERSION };
 let arrowSig = "", crossSig = "";
 function renderScene(now) {
   requestAnimationFrame(renderScene);
   stepDragSmoothing(now || performance.now());
+  stepMovement(now || performance.now());
+  updateSensorPill();
   if (myReloading)
     els.reloadBar.style.width =
       (clamp((Date.now() - reloadStartedAt) / reloadMs(), 0, 1) * 100).toFixed(1) + "%";
@@ -2696,10 +2864,10 @@ function renderScene(now) {
       return;
     }
     const friendly = isTeammate(o.pl);
-    // Red cone = server hit cone: angle <= 0.055 + asin(0.45 / dist)
-    // (hitTolerance()/targetRadius() defaults, config-overridable). Shown in
-    // countdown too so aim can be checked before the match goes live.
-    if ((phase === "playing" || phase === "countdown") &&
+    // Red cone = server hit cone: angle <= 0.055 + asin(0.60 / dist)
+    // (hitTolerance()/targetRadius() defaults, config-overridable). Only
+    // while playing: red means "fire now and it hits".
+    if (phase === "playing" &&
         o.pr.dist <= weaponRange() &&
         o.pr.angle <= hitTolerance() +
           Math.asin(clamp(targetRadius() / o.pr.dist, 0, 1))) {
@@ -2710,14 +2878,17 @@ function renderScene(now) {
       if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
       return;
     }
+    // Visual circle diameter matches the server hit sphere (0.60 m radius):
+    // angular size of the sphere at this distance, floored so far enemies
+    // stay clearly visible/tappable-looking.
     const size = clamp((2 * targetRadius() / o.pr.dist) /
-      (2 * Math.tan(o.pr.hfov/2)) * innerWidth, 44, 260);
+      (2 * Math.tan(o.pr.hfov/2)) * innerWidth, 72, 360);
     slot.ring.style.width = size + "px";
     slot.ring.style.height = size + "px";
     slot.root.style.left = o.pr.x + "px";
     slot.root.style.top = o.pr.y + "px";
     const tag = displayName(o.pl) +
-      (friendly ? " · HP " + Math.round(clamp(o.pl.health, 0, config.max_health)) : "") +
+      " · HP " + Math.round(clamp(o.pl.health, 0, config.max_health)) +
       " · " + o.pr.dist.toFixed(0) + "m";
     const hp = Math.round(clamp(o.pl.health / config.max_health * 100, 0, 100));
     const sig = tag + "|" + hp + "|" + (friendly ? "F" : "E");
@@ -2726,6 +2897,7 @@ function renderScene(now) {
       slot.root.className = "oppMarker " + (friendly ? "friendly" : "enemy");
       slot.tag.textContent = tag;
       slot.hpFill.style.width = hp + "%";
+      slot.ring.style.setProperty("--hp", hp);
     }
     slot.root.style.display = "block";
   });
@@ -2831,10 +3003,24 @@ if (IS_DEMO) {
     { id: "loot-smg", type: "weapon_smg", position: [2.0, 0.7, -6.5] }
   ]);
   phase = "playing"; round = demoVs ? 3 : 2; myScore = 2; timeLeftMs = 75400;
+  // Screenshot extras: &yaw=<deg> &pitch=<deg> set manual aim (marker must
+  // slide across the screen), &joy=1 shows the joystick pushed forward.
+  const demoYaw = num(q.get("yaw"), NaN), demoPitch = num(q.get("pitch"), NaN);
+  if (Number.isFinite(demoYaw)) manualYaw = targetYaw = demoYaw * DEG;
+  if (Number.isFinite(demoPitch)) manualPitch = targetPitch = demoPitch * DEG;
+  manualForward();
+  myPos = spawnPosition.slice();
+  els.joy.style.display = "block";
+  if (q.has("joy")) {
+    joyVec.y = 1;
+    els.joyKnob.style.transform = "translate(-50%, calc(-50% - 38px))";
+  }
+  updateSensorPill();
   if (demoVs) teamScore = { A: 2, B: 1 };
   myHealth = 82; prevMyHealth = 82;
   myAmmo = Math.max(1, magSize() - 1); myReloading = false;
   els.panel.style.display = "none";
+  if (!q.has("pill")) els.sensorPill.style.display = "none";  // clean screenshots
   setStatus("Mode demo — nggak nyambung server.");
   weaponUiSig = ""; ammoSig = ""; hudSig = ""; playerListSig = "";
   buySig = ""; teamStatusSig = "";
