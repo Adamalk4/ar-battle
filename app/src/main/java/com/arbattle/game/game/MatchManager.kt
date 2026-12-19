@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.atan2
 
 /**
  * Reduces server messages into [MatchState] and drives the local match clock.
@@ -154,6 +155,24 @@ class MatchManager(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Spawn facing when the server omits `spawn_yaw` (old servers): FFA ring
+     * spawns face the arena centre (`atan2(x, z)`, forward = [-sin, -cos]);
+     * VS team A (x=-6) faces +X, team B (x=+6) faces -X. Mirrors the server.
+     */
+    private fun spawnYawFallback(spawn: Vector3?, mode: String, team: String?): Float? {
+        if (mode == Protocol.MODE_VS) {
+            return when (team) {
+                Protocol.TEAM_A -> (-kotlin.math.PI / 2).toFloat()
+                Protocol.TEAM_B -> (kotlin.math.PI / 2).toFloat()
+                else -> null
+            }
+        }
+        if (spawn == null) return null
+        if (spawn.x == 0f && spawn.z == 0f) return null
+        return atan2(spawn.x, spawn.z)
+    }
+
     fun applyRoomCreated(message: Protocol.ServerMessage.RoomCreated) {
         Logx.i(
             SCOPE,
@@ -182,13 +201,18 @@ class MatchManager(private val scope: CoroutineScope) {
                     roster = roster + mergeDto(null, dto, message.config)
                 }
             }
+            val spawn = message.spawnPosition ?: current.spawnPosition
             current.copy(
                 mode = message.mode,
                 teamScoreA = 0,
                 teamScoreB = 0,
                 winnerTeam = null,
                 buyEndsAtMs = 0L,
-                spawnPosition = message.spawnPosition ?: current.spawnPosition
+                spawnPosition = spawn,
+                spawnYaw = message.spawnYaw
+                    ?: message.players.firstOrNull { it.id == message.playerId }?.spawnYaw
+                    ?: spawnYawFallback(spawn, message.mode, local.team)
+                    ?: current.spawnYaw
             ).withRoster(roster)
         }
         _events.tryEmit(
@@ -221,9 +245,15 @@ class MatchManager(private val scope: CoroutineScope) {
                     roster = roster + mergeDto(null, dto, message.config)
                 }
             }
+            val spawn = message.spawnPosition ?: current.spawnPosition
+            val self = roster.firstOrNull { it.id == message.playerId }
             current.copy(
                 mode = message.mode,
-                spawnPosition = message.spawnPosition ?: current.spawnPosition
+                spawnPosition = spawn,
+                spawnYaw = message.spawnYaw
+                    ?: message.players.firstOrNull { it.id == message.playerId }?.spawnYaw
+                    ?: spawnYawFallback(spawn, message.mode, self?.team)
+                    ?: current.spawnYaw
             ).withRoster(roster)
         }
         _events.tryEmit(
@@ -301,13 +331,28 @@ class MatchManager(private val scope: CoroutineScope) {
     }
 
     fun applyArenaSync(message: Protocol.ServerMessage.ArenaSync, isHost: Boolean): ArenaTransform {
-        val transform = ArenaTransform.fromSync(
+        val legacy = ArenaTransform.fromSync(
             hostYaw = message.hostYaw,
             hostPos = message.hostPos,
             guestYaw = message.guestYaw,
             guestPos = message.guestPos,
             isHost = isHost
         )
+        // Auto-face: the physical heading at the sync tap IS the spawn facing,
+        // so the opponent/arena centre is straight ahead after sync — no
+        // turning to find them. transform.yaw = spawnYaw - ownSyncYaw maps the
+        // local sync heading onto the arena spawn yaw. Translation stays
+        // spawn-anchored in MultiplayerManager.spawnAnchored (legacy kept as
+        // fallback when no spawn is known). Without a known spawnYaw (very
+        // old server, no spawn) the legacy paired-pose transform is used.
+        val spawnYaw = _state.value.spawnYaw
+        val transform = if (spawnYaw != null) {
+            val ownSyncYaw = if (isHost) message.hostYaw else message.guestYaw
+            ArenaTransform(
+                yaw = ArenaTransform.yawDelta(spawnYaw, ownSyncYaw),
+                translation = legacy.translation
+            )
+        } else legacy
         _state.update { it.copy(isArenaSynced = true) }
         Logx.i(SCOPE, "arena sync: yaw=${"%.3f".format(transform.yaw)} t=${transform.translation}")
         _events.tryEmit(Event.ArenaSynced)
@@ -393,8 +438,9 @@ class MatchManager(private val scope: CoroutineScope) {
             if (localScore != null) scoreSystem.syncAuthoritative(localScore)
             // Respawn moves our spawn point server-side; adopt it so the
             // broadcast pose origin does not stay at the old spawn.
-            val ownSpawn = message.players
-                .firstOrNull { it.id == current.localPlayer.id }?.spawnPosition
+            val ownDto = message.players
+                .firstOrNull { it.id == current.localPlayer.id }
+            val ownSpawn = ownDto?.spawnPosition
             val mode = message.mode ?: current.mode
             // VS phase mirror: state is how the buy phase ends (all SIAP or
             // timer out -> "playing"). FFA phases are left alone so the
@@ -427,7 +473,14 @@ class MatchManager(private val scope: CoroutineScope) {
                 timeRemainingMs = message.timeRemainingMs,
                 // VS has no ground loot; never render stale FFA loot there.
                 loot = if (mode == Protocol.MODE_VS) emptyList() else message.loot,
-                spawnPosition = ownSpawn ?: current.spawnPosition
+                spawnPosition = ownSpawn ?: current.spawnPosition,
+                // Respawn/team switch can move the spawn: adopt the server's
+                // spawn_yaw, else re-derive from the new spawn on old servers.
+                spawnYaw = ownDto?.spawnYaw
+                    ?: if (ownSpawn != null) {
+                        spawnYawFallback(ownSpawn, mode, ownDto?.team ?: current.localTeam)
+                            ?: current.spawnYaw
+                    } else current.spawnYaw
             ).withRoster(roster)
         }
     }
@@ -534,13 +587,19 @@ class MatchManager(private val scope: CoroutineScope) {
         val isLocalShooter = message.shooter == localPlayerId
         _state.update { current ->
             val roster = current.allPlayers.map { player ->
-                if (player.id == message.target) {
-                    player.copy(
+                when {
+                    player.id == message.target -> player.copy(
                         health = message.targetHealth,
                         isDown = message.targetHealth <= 0,
                         armor = message.targetArmor ?: player.armor
                     )
-                } else player
+                    // Authoritative magazine for OUR shot only: another
+                    // shooter's ammo must never overwrite our HUD.
+                    isLocalShooter && player.id == localPlayerId &&
+                        message.shooterAmmo != null ->
+                        player.copy(ammo = message.shooterAmmo)
+                    else -> player
+                }
             }
             current.withRoster(roster)
         }
@@ -557,11 +616,19 @@ class MatchManager(private val scope: CoroutineScope) {
 
     fun applyHitRejected(message: Protocol.ServerMessage.HitRejected) {
         Logx.d(SCOPE, "server rejected a shot: ${message.reason}")
-        if (message.reason == "empty") {
+        // hit_rejected is only sent to the shooter, so shooter_ammo (when
+        // present) is OUR authoritative magazine — adopt it verbatim instead
+        // of trusting the optimistic predictShot decrement. Old servers omit
+        // it; then only the legacy "empty" correction applies.
+        val authoritativeAmmo = message.shooterAmmo
+            ?: if (message.reason == "empty") 0 else null
+        if (authoritativeAmmo != null) {
             _state.update { current ->
                 current.withRoster(
                     current.allPlayers.map {
-                        if (it.id == current.localPlayer.id) it.copy(ammo = 0) else it
+                        if (it.id == current.localPlayer.id) {
+                            it.copy(ammo = authoritativeAmmo)
+                        } else it
                     }
                 )
             }
@@ -710,7 +777,8 @@ class MatchManager(private val scope: CoroutineScope) {
                 buyEndsAtMs = 0L,
                 isArenaSynced = false,
                 loot = emptyList(),
-                spawnPosition = current.spawnPosition
+                spawnPosition = current.spawnPosition,
+                spawnYaw = current.spawnYaw
             ).withRoster(roster)
         }
     }

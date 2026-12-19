@@ -160,8 +160,8 @@
     border:2px solid rgba(255,255,255,.9); border-radius:50%; transform:translate(-50%,-50%); }
   #marker .tag { margin-top:4px; font-size:13px; font-weight:700; text-shadow:0 1px 5px #000; white-space:nowrap; }
   #arrow { position:fixed; left:50%; top:16%; transform:translateX(-50%); z-index:21; display:none;
-    background:rgba(8,12,28,.78); border:1px solid rgba(255,255,255,.25); border-radius:999px;
-    padding:8px 16px; font-size:16px; font-weight:700; pointer-events:none; }
+    background:rgba(64,8,20,.85); border:1px solid rgba(255,84,104,.75); color:#ffb3bc;
+    border-radius:999px; padding:8px 16px; font-size:16px; font-weight:800; pointer-events:none; }
 
   /* HUD */
   #hud { position:fixed; top:0; left:0; right:0; z-index:25; display:none;
@@ -188,6 +188,12 @@
   #panel h1 { margin:0 0 2px; font-size:24px; letter-spacing:.5px; }
   #panel h1 .accent { color:#ffd166; }
   .sub { font-size:13px; opacity:.82; margin-bottom:8px; line-height:1.45; }
+  #versionLine { font-size:12px; font-weight:800; letter-spacing:.4px; color:#ffd166; margin:-2px 0 2px; }
+  #identityLine { font-size:13px; font-weight:700; opacity:.92; margin-bottom:8px; }
+  #hudIdentity { text-align:center; font-size:11px; font-weight:700; letter-spacing:.3px;
+    opacity:.92; margin-top:5px; text-shadow:0 1px 6px rgba(0,0,0,.9); }
+  #ammoLabel { font-size:11px; font-weight:900; letter-spacing:2px; color:#fff; opacity:.9;
+    text-shadow:0 2px 8px rgba(0,0,0,.85); }
   label { display:block; font-size:11px; font-weight:700; letter-spacing:.8px; opacity:.75; margin:7px 0 3px; }
   input { width:100%; padding:9px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.22);
     background:rgba(255,255,255,.08); color:#fff; font-size:16px; outline:none; }
@@ -549,6 +555,7 @@
     <div class="hpbox"><div class="nm"><span id="opName">Lawan</span><span id="opHpNum">100</span></div>
       <div class="bar"><div id="opHpFill"></div></div></div>
   </div>
+  <div id="hudIdentity"></div>
   <div id="vsBar">
     <div class="vsPill"><span id="vsMoney">💰 $800</span><span id="vsArmor">🛡 0</span><span id="vsMedkits">✚ 0</span>
       <button id="healBtn" type="button">HEAL ✚</button></div>
@@ -563,6 +570,8 @@
 <div id="panel">
   <h1>AR <span class="accent">BATTLE</span></h1>
   <div class="sub">Versi web buat iPad. Main bareng lawan di HP Android, satu room yang sama.</div>
+  <div id="versionLine"></div>
+  <div id="identityLine"></div>
 
   <div id="shareRow">
     <button type="button" id="shareBtn" aria-live="polite">📲 Ajak Teman</button>
@@ -621,8 +630,9 @@
   </div>
 
   <div id="status">Belum nyambung. Create room sendiri, atau isi kode dari lawan terus JOIN.</div>
-  <div class="hint">Cara main: berdua arahin kamera ke titik yang sama (sudut tembok enak), tap <b>SYNC ARENA</b>,
-    terus <b>READY</b> berdua, lalu <b>START MATCH</b>. Ikuti panah di layar buat nyari marker lawan, bidik pakai
+  <div class="hint">Cara main: tunjuk arah yang mau jadi arah lawan (mis. ke temanmu), tap <b>SYNC ARENA</b>
+    — habis sync, lawan lurus di depan arah sync tadi. Terus <b>READY</b> semua, lalu <b>START MATCH</b>.
+    Ikuti panah merah di layar buat nyari marker lawan, bidik pakai
     crosshair di tengah (jadi <b style="color:#ff5468">merah</b> kalau bidikan pas ke lawan,
     <b style="color:#2ee6a8">hijau</b> kalau pas ke loot), tembak pakai tombol FIRE.
     Pilih senjata di loadout sebelum START (host yang start, min. 2 pemain, maks 8 FFA).
@@ -634,7 +644,7 @@
 </div>
 
 <button id="menuBtn">☰ Menu</button>
-<div id="ammoBox"><div id="weaponName">PISTOL</div><div id="ammoNum"><span id="ammoCur">12</span> <span class="inf">/ ∞</span></div>
+<div id="ammoBox"><div id="ammoLabel">PELURU KAMU</div><div id="weaponName">PISTOL</div><div id="ammoNum"><span id="ammoCur">12</span> <span class="inf">/ ∞</span></div>
   <div id="reloadBarWrap"><div id="reloadBar"></div></div></div>
 <button id="reloadBtn">⟳<br>RELOAD</button>
 <button id="pickupBtn">AMBIL</button>
@@ -687,10 +697,12 @@ const els = {};
  "buyPanel","buyTitle","buyScore","buyCountdown","buyMoney","buyCurrent","shopGrid",
  "buyFeedback","buyRoster","buyDoneBtn","vsBar","vsMoney","vsArmor","vsMedkits","healBtn",
  "teamStatus","armorRow","myArmorFill","myArmorNum","killFeed","deadBanner",
+ "versionLine","identityLine","hudIdentity",
  "roundBanner","roundBannerTitle","roundBannerSub","friendlyMark",
  "shareRow","shareBtn"].forEach(id => els[id] = $(id));
 
 const DEG = Math.PI / 180;
+const CLIENT_VERSION = "0.3.0";
 // Demo is opt-in with exactly ?demo=1 and can never touch the network (send/connect guard).
 const IS_DEMO = new URLSearchParams(location.search).get("demo") === "1";
 // Defensive numeric helpers: malformed server data must never NaN-out the client.
@@ -720,6 +732,9 @@ const rotYaw = (a, v) => { const c = Math.cos(a), s = Math.sin(a);
 // ---------------------------------------------------------------- state
 let ws = null, connected = false, connecting = false, connectTimer = null;
 let myId = null, isHost = false, roomCode = null;
+let mySpawnYaw = NaN;             // arena yaw from spawn toward centre/opponent
+let mySpawnYawFromServer = false; // false = locally computed fallback (recompute on team/spawn change)
+let serverVersion = "";           // config.server_version, shown next to CLIENT_VERSION
 // FFA roster (max 8 incl. self): id -> {id,name,health,score,ready,connected,pos,yaw,down,role,weapon}
 const players = new Map();
 let spawnPosition = null;         // arena pos from server spawn_position (Phase 2)
@@ -745,6 +760,10 @@ let config = { max_health:100, damage_per_hit:18, body_damage:18, headshot_damag
 // cooldown, NaN tolerance) must not break HUD math or enable fire spam.
 function mergeConfig(c) {
   if (!c || typeof c !== "object" || Array.isArray(c)) return;
+  if (c.server_version !== undefined) {
+    const sv = cleanText(c.server_version, "", 32);
+    if (sv) { serverVersion = sv; config.server_version = sv; }
+  }
   const ranges = { max_health: [1, 1000], damage_per_hit: [0, 1000], body_damage: [0, 1000],
     headshot_damage: [0, 2000], fire_cooldown_ms: [100, 5000], match_duration_sec: [10, 3600],
     mag_size: [1, 100], reload_ms: [100, 10000], hit_tolerance_rad: [0.001, 1],
@@ -1113,19 +1132,78 @@ function applySpawn(spawn) {
   tf.t = [spawnPosition[0], spawnPosition[1] - LOCAL_POS[1], spawnPosition[2]];
   return true;
 }
+// Fallback spawn yaw (arena yaw facing centre/opponent) when the server did
+// not send spawn_yaw: VS team A faces +X (yaw -PI/2), team B faces -X (PI/2);
+// FFA faces the centre from spawnPosition: yaw = atan2(spawnX, spawnZ).
+function computeSpawnYaw() {
+  if (isVs() && myTeam === "A") return -Math.PI / 2;
+  if (isVs() && myTeam === "B") return Math.PI / 2;
+  if (spawnPosition &&
+      (Math.abs(spawnPosition[0]) > 0.001 || Math.abs(spawnPosition[2]) > 0.001))
+    return Math.atan2(spawnPosition[0], spawnPosition[2]);
+  return NaN;
+}
+// Store mySpawnYaw from a room/match message: m.spawn_yaw wins, then the
+// roster self entry, then the computed fallback above.
+function refreshSpawnYaw(m, list) {
+  let sy = num(m && m.spawn_yaw, NaN);
+  if (!Number.isFinite(sy) && Array.isArray(list)) {
+    const self = list.find(pl => pl && (pl.id ?? pl.player_id) === myId);
+    if (self) sy = num(self.spawn_yaw, NaN);
+  }
+  if (!Number.isFinite(sy)) {
+    const me = players.get(myId);
+    if (me && Number.isFinite(me.spawn_yaw)) sy = me.spawn_yaw;
+  }
+  if (Number.isFinite(sy)) {
+    mySpawnYaw = wrapAngle(sy); mySpawnYawFromServer = true;
+  } else {
+    const computed = computeSpawnYaw();
+    if (Number.isFinite(computed)) {
+      mySpawnYaw = computed; mySpawnYawFromServer = false;
+    }
+  }
+  return mySpawnYaw;
+}
 function applyArenaSync(m) {
   const hostYaw = num(m.host_yaw, NaN), guestYaw = num(m.guest_yaw, NaN);
-  if (!Number.isFinite(hostYaw) || !Number.isFinite(guestYaw)) {
+  // Own sync heading: players[] entry matching myId (rebroadcast on every
+  // re-sync), else the legacy host/guest fields by role.
+  let ownSyncYaw = NaN;
+  if (Array.isArray(m.players)) {
+    m.players.forEach(notePlayer);
+    const own = m.players.find(pl => pl && (pl.id ?? pl.player_id) === myId);
+    if (own) ownSyncYaw = num(own.yaw, NaN);
+  }
+  if (!Number.isFinite(ownSyncYaw)) ownSyncYaw = isHost ? hostYaw : guestYaw;
+  const topSpawnYaw = num(m.spawn_yaw, NaN);
+  if (Number.isFinite(topSpawnYaw)) {
+    mySpawnYaw = wrapAngle(topSpawnYaw); mySpawnYawFromServer = true;
+  }
+  let spawnYaw = mySpawnYaw;
+  if (!mySpawnYawFromServer) {       // team/spawn may have changed since enterRoom
+    const computed = computeSpawnYaw();
+    if (Number.isFinite(computed)) spawnYaw = computed;
+  }
+  const autoFace = !!spawnPosition && Number.isFinite(spawnYaw) &&
+    Number.isFinite(ownSyncYaw);
+  const legacyOk = Number.isFinite(hostYaw) && Number.isFinite(guestYaw);
+  if (!autoFace && !legacyOk) {
     setStatus("Data sync arena dari server nggak valid, coba SYNC ARENA lagi.");
     return;
   }
-  // With a server spawn (FFA), position is already authoritative; sync only
-  // aligns heading. Legacy 1v1 without spawn: Android camera-only clients sit
-  // at arena origin, so the web player takes a virtual spot 6 m in front of
-  // the host sync direction (guest-web vs host-web: host took the offset,
-  // guest stays at origin).
-  const yawDelta = isHost ? 0 : wrapAngle(hostYaw - guestYaw);
-  tf.yaw = yawDelta;
+  // Auto-face: arena aim yaw = local yaw + tf.yaw, so tf.yaw = spawnYaw -
+  // ownSyncYaw puts the centre/opponent straight ahead at the physical
+  // heading where SYNC was tapped; turning right still turns aim right.
+  // Legacy 1v1 without spawn: Android camera-only clients sit at arena
+  // origin, so the web player takes a virtual spot 6 m in front of the host
+  // sync direction (guest-web vs host-web: host took the offset, guest at 0).
+  if (autoFace) {
+    tf.yaw = wrapAngle(spawnYaw - ownSyncYaw);
+    mySpawnYaw = spawnYaw;
+  } else {
+    tf.yaw = isHost ? 0 : wrapAngle(hostYaw - guestYaw);
+  }
   if (spawnPosition) {
     tf.t = [spawnPosition[0], spawnPosition[1] - LOCAL_POS[1], spawnPosition[2]];
   } else {
@@ -1137,7 +1215,9 @@ function applyArenaSync(m) {
   }
   arenaSynced = true;
   updateButtons();
-  setStatus("Arena ke-sync! Sekarang READY semua, host tap START MATCH. Ikuti panah buat nyari lawan terdekat.");
+  setStatus(autoFace
+    ? "Arena ke-sync! Lawan lurus di depan arah sync tadi. Ikuti panah merah kalau kehilangan. READY semua, host tap START MATCH."
+    : "Arena ke-sync! Sekarang READY semua, host tap START MATCH. Ikuti panah merah buat nyari lawan terdekat.");
 }
 
 // ---------------------------------------------------------------- connection
@@ -1155,7 +1235,7 @@ function notePlayer(p) {
   if (!players.has(id) && players.size >= 16) return null;   // defensive cap
   const pl = players.get(id) || { id, name: "Lawan", health: config.max_health, score: 0,
     ready: false, connected: true, pos: null, yaw: 0, down: false, role: null, weapon: null,
-    team: null, money: 800, armor: 0, medkits: 0, buy_done: false };
+    team: null, money: 800, armor: 0, medkits: 0, buy_done: false, spawn_yaw: NaN };
   if (p.name !== undefined) pl.name = cleanText(p.name, pl.name, 32);
   if (p.health !== undefined) pl.health = clampNum(p.health, 0, config.max_health, pl.health);
   if (p.score !== undefined) pl.score = Math.round(clampNum(p.score, -999, 9999, pl.score));
@@ -1176,10 +1256,17 @@ function notePlayer(p) {
   if (p.armor !== undefined) pl.armor = Math.round(clampNum(p.armor, 0, ARMOR_MAX, pl.armor));
   if (p.medkits !== undefined) pl.medkits = Math.round(clampNum(p.medkits, 0, MEDKIT_MAX, pl.medkits));
   if (p.buy_done !== undefined) pl.buy_done = !!p.buy_done;
+  if (p.spawn_yaw !== undefined) {
+    const sy = num(p.spawn_yaw, NaN);
+    if (Number.isFinite(sy)) pl.spawn_yaw = wrapAngle(sy);
+  }
   players.set(id, pl);
   if (id === myId) {                 // keep own VS mirrors in sync with roster
     myTeam = pl.team; myMoney = pl.money; myArmor = pl.armor;
     myMedkits = pl.medkits; myBuyDone = pl.buy_done; myDown = !!pl.down;
+    if (Number.isFinite(pl.spawn_yaw)) {
+      mySpawnYaw = pl.spawn_yaw; mySpawnYawFromServer = true;
+    }
   }
   if (id === myId && pl.role) isHost = pl.role === "host";
   return pl;
@@ -1498,6 +1585,7 @@ function resetRoomState(showPanel) {
   els.killFeed.textContent = ""; els.killFeed.style.display = "none";
   buySig = ""; teamStatusSig = "";
   spawnPosition = null; lootItems = []; lootTarget = null;
+  mySpawnYaw = NaN; mySpawnYawFromServer = false; serverVersion = "";
   currentWeapon = selectedWeapon;
   myReady = false; arenaSynced = false; syncSent = false;
   myAmmo = magSize(); myReloading = false; reloadAnimUntil = 0; reloadStartedAt = 0;
@@ -1521,12 +1609,18 @@ function resetRoomState(showPanel) {
 let lastReadyAt = 0;
 els.syncBtn.addEventListener("click", () => {
   if (!socketOpen() || !roomCode) return;
+  if (useSensor && !sensorSeen) {     // yaw would be garbage (stale 0): refuse sync
+    setStatus("Sensor gerak belum kebaca — SYNC dibatalin biar arahnya nggak ngaco. " +
+      "Tap Kamera+Gerak dulu dan izinkan gerak, atau geser layar (di luar panel) " +
+      "buat mode drag, terus tap SYNC ARENA lagi.");
+    return;
+  }
   const now = Date.now();
   if (now - lastSyncAt < 800) return;
   lastSyncAt = now;
   send({ type: "sync_arena", role: isHost ? "host" : "guest", yaw: myYaw(), pos: myArenaPos() });
   syncSent = true;
-  setStatus("Pose sync kekirim. Nunggu pemain lain tap SYNC ARENA juga… (pastiin semua nunjuk titik yang sama)");
+  setStatus("Pose sync kekirim. Nunggu pemain lain tap SYNC ARENA juga… (lawan bakal lurus di depan arah sync kamu)");
   updateButtons();
 });
 els.readyBtn.addEventListener("click", () => {
@@ -1874,6 +1968,7 @@ function enterRoom(m) {
     const selfEntry = list.find(pl => pl && (pl.id ?? pl.player_id) === myId);
     if (selfEntry) applySpawn(selfEntry.pos ?? selfEntry.position);
   }
+  refreshSpawnYaw(m, list);
   if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
   els.roomCodeBig.textContent = roomCode;
   els.roomBig.style.display = "block";
@@ -1887,6 +1982,16 @@ function enterRoom(m) {
   myAmmo = magSize(); syncWeaponUi();
   startPose();
   return true;
+}
+// hit_confirmed/hit_rejected carry shooter + shooter_ammo and may be
+// broadcast: only the shooter's own ammo HUD may change. Legacy messages
+// without a shooter field were sent to the shooter only, so they still apply.
+function applyShooterAmmo(m) {
+  const a = num(m && m.shooter_ammo, NaN);
+  if (!Number.isFinite(a)) return;
+  if (m.shooter !== undefined && m.shooter !== myId) return;
+  myAmmo = clamp(Math.round(a), 0, magSize());
+  updateAmmoHud();
 }
 function finishCountdown() {
   clearCountdown();
@@ -1910,7 +2015,7 @@ function handle(m) {
         setStatus("Masuk room " + roomCode + " (" + (isVs() ? "VS" : "FFA") + ")" +
           (others ? " bareng " + others : "") +
           (isVs() && myTeam ? ". Kamu di Tim " + myTeam + "." : ".") +
-          " Semua nunjuk titik yang sama, tap SYNC ARENA, READY, host START.");
+          " Tunjuk arah lawan, tap SYNC ARENA, READY, host START.");
       }
       break;
     }
@@ -1966,6 +2071,7 @@ function handle(m) {
       exitBuyPhase(); roundOver = false;
       if (Array.isArray(m.players)) m.players.forEach(notePlayer);
       applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
+      refreshSpawnYaw(m, m.players);
       if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
       if (isVs()) lootItems = [];            // no ground loot in VS
       round = Math.round(clampNum(m.round, 1, 999, isVs() ? 1 : round + 1));
@@ -2023,8 +2129,13 @@ function handle(m) {
         if (p.health !== undefined) setMyHealth(p.health);
         // Respawn moves our spawn server-side; adopt the new origin.
         const sp = vec3(p.spawn_position, null);
-        if (sp && (!spawnPosition || Math.hypot(sp[0]-spawnPosition[0], sp[2]-spawnPosition[2]) > 0.01))
+        if (sp && (!spawnPosition || Math.hypot(sp[0]-spawnPosition[0], sp[2]-spawnPosition[2]) > 0.01)) {
           applySpawn(sp);
+          if (!mySpawnYawFromServer) {   // respawn moved us: recompute fallback
+            const computed = computeSpawnYaw();
+            if (Number.isFinite(computed)) mySpawnYaw = computed;
+          }
+        }
       });
       if ("loot" in m) lootItems = sanitizeLoot(m.loot);
       if (isVs()) lootItems = [];
@@ -2109,6 +2220,7 @@ function handle(m) {
       break;
     }
     case "hit_confirmed": {
+      applyShooterAmmo(m);
       const st = weaponStats();
       const dmg = clampNum(m.damage, 0, 2000, m.headshot ? st.headshot : st.damage);
       const target = players.get(m.target);
@@ -2146,6 +2258,8 @@ function handle(m) {
       break;
     }
     case "hit_rejected": {
+      if (m.shooter !== undefined && m.shooter !== myId) break; // opponent's shot, not my HUD
+      applyShooterAmmo(m);
       const reason = cleanText(m.reason, "", 64);
       if (reason === "friendly_fire") { showFriendlyMark(); break; }  // no hitmarker
       if (reason === "empty") {
@@ -2253,6 +2367,7 @@ function handle(m) {
         myAmmo = magSize(); myReloading = false;
         myHealth = config.max_health; prevMyHealth = myHealth;
         applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
+        refreshSpawnYaw(m, m.players);
         if (!spawnPosition) tf = { yaw: 0, t: [0,0,0] };
         for (const pl of players.values()) { pl.ready = false; pl.health = config.max_health; pl.down = false; }
         syncReadyButton(); syncWeaponUi();
@@ -2384,8 +2499,26 @@ function fmtTime(ms) {
   const sec = Math.max(0, Math.ceil(num(ms, 0) / 1000));
   return Math.floor(sec/60) + ":" + String(sec%60).padStart(2, "0");
 }
+let identitySig = "";
+function updateIdentityUi() {
+  const name = cleanText(els.nameInput.value, "Adek", 24) || "Adek";
+  const idText = (myId === null || myId === undefined || myId === "")
+    ? "belum masuk room" : cleanText(myId, "?", 32);
+  const identity = "Kamu: " + name + " (" + idText + ")";
+  const version = "Client v" + CLIENT_VERSION +
+    (serverVersion ? " · Server v" + serverVersion : "");
+  const sig = identity + "|" + version;
+  if (sig === identitySig) return;
+  identitySig = sig;
+  els.identityLine.textContent = identity;
+  els.versionLine.textContent = version;
+  els.hudIdentity.textContent = identity + " · v" + CLIENT_VERSION +
+    (serverVersion ? " · server v" + serverVersion : "");
+}
+els.nameInput.addEventListener("input", () => updateIdentityUi());
 let hudSig = "";
 function updateHud() {
+  updateIdentityUi();
   const near = nearestOpponent() || enemies()[0] || null;
   const others = Math.max(0, enemies().length - (near ? 1 : 0));
   const scores = [...players.values()]
@@ -2563,7 +2696,11 @@ function renderScene(now) {
       return;
     }
     const friendly = isTeammate(o.pl);
-    if (phase === "playing" && o.pr.dist <= weaponRange() &&
+    // Red cone = server hit cone: angle <= 0.055 + asin(0.45 / dist)
+    // (hitTolerance()/targetRadius() defaults, config-overridable). Shown in
+    // countdown too so aim can be checked before the match goes live.
+    if ((phase === "playing" || phase === "countdown") &&
+        o.pr.dist <= weaponRange() &&
         o.pr.angle <= hitTolerance() +
           Math.asin(clamp(targetRadius() / o.pr.dist, 0, 1))) {
       if (friendly) teammateOnTarget = true; else enemyOnTarget = true;
@@ -2641,6 +2778,8 @@ function renderScene(now) {
     els.cross.classList.toggle("on-teammate", crossState === "teammate");
     els.cross.classList.toggle("on-loot", crossState === "loot");
   }
+  // Red arrow: nearest offscreen enemy. showWorld covers lobby-after-sync,
+  // countdown, buy and playing, so it is never hidden while aiming matters.
   if (nearestOff && showWorld) {
     const { pl, pr } = nearestOff;
     let dir;

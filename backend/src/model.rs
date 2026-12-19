@@ -15,6 +15,9 @@ use crate::hit::Vec3;
 /// and `match_start` and must not override them.
 #[derive(Debug, Clone, Serialize)]
 pub struct MatchConfig {
+    /// Server protocol/build version, sent as `config.server_version`
+    /// so clients can detect a stale cached client against a new server.
+    pub server_version: &'static str,
     pub max_health: i32,
     /// Legacy alias of `body_damage`, kept for older clients.
     pub damage_per_hit: i32,
@@ -162,10 +165,22 @@ pub fn next_loot_type(kind: &str) -> &'static str {
     LOOT_CYCLE[(idx + 1) % LOOT_CYCLE.len()]
 }
 
+/// Join order fills ring slots opposite-first so the first two players
+/// spawn facing each other across the arena — P1 at [0, 1.5, 6], P2 at
+/// [0, 1.5, -6] — instead of 45 degrees apart with the opponent marker
+/// offscreen. Later joiners fill the remaining cardinal points, then
+/// the diagonals. Mirrors SPAWN_ORDER in cloudflare/src/index.ts.
+pub const SPAWN_ORDER: [usize; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
+
 /// Eight spawn points on a 6 m circle, y=1.5, facing the centre.
+/// `index` is join order, mapped through SPAWN_ORDER to a ring slot.
 pub fn spawn_point(index: usize) -> Vec3 {
-    let angle = index as f32 * std::f32::consts::FRAC_PI_4;
-    [6.0 * angle.sin(), 1.5, 6.0 * angle.cos()]
+    let slot = SPAWN_ORDER[index % SPAWN_ORDER.len()];
+    let angle = slot as f32 * std::f32::consts::FRAC_PI_4;
+    // Snap sin/cos epsilon at the cardinal points to an exact 0 so
+    // spawns serialise as e.g. [0, 1.5, -6], not [-5e-7, 1.5, -6].
+    let snap = |v: f32| if v.abs() < 1e-6 { 0.0 } else { v };
+    [snap(6.0 * angle.sin()), 1.5, snap(6.0 * angle.cos())]
 }
 
 pub fn spawn_yaw(index: usize) -> f32 {
@@ -198,6 +213,7 @@ pub fn vs_spawn_yaw(team: &str) -> f32 {
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
+            server_version: "0.3.0",
             max_health: 100,
             damage_per_hit: 18,
             body_damage: 18,
@@ -391,6 +407,9 @@ impl PlayerSlot {
             "alive": !self.down && self.health > 0,
             "weapon": self.weapon,
             "spawn_position": self.spawn_pos,
+            // Yaw facing the arena/opposing team from spawn; clients use
+            // it to auto-face the opponent when aligning to the arena.
+            "spawn_yaw": self.current_spawn_yaw(),
             "ammo": self.ammo,
             "reloading": self.is_reloading(),
             "team": self.team,
@@ -399,6 +418,15 @@ impl PlayerSlot {
             "medkits": self.medkits,
             "buy_done": self.buy_done,
         })
+    }
+
+    /// Yaw facing the arena/opposing team from the current spawn
+    /// (VS team spawn when on a team, else the FFA ring spawn).
+    pub fn current_spawn_yaw(&self) -> f32 {
+        match &self.team {
+            Some(team) => vs_spawn_yaw(team),
+            None => spawn_yaw(self.spawn_index),
+        }
     }
 
     /// Places the player at their FFA ring spawn (position, yaw, aim).

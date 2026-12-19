@@ -14,9 +14,23 @@ import kotlin.math.atan2
  *
  * ## How the frame is established
  *
- * At match setup both players point their phone at the same physical spot (a wall
- * corner is fine) and tap **Sync arena**. Each client reports its camera pose at that
- * instant; the server relays both poses and every client derives the same transform:
+ * At match setup each player faces where they want "straight ahead" to be
+ * (toward their opponent / the arena centre) and taps **Sync arena**. Each
+ * client reports its camera pose at that instant; the server relays both
+ * poses (`arena_sync`, rebroadcast on every re-sync).
+ *
+ * **Auto-face (current):** when the server gave this player a `spawn_yaw`
+ * (the arena yaw facing the centre/opposing team from their spawn), the
+ * transform yaw is `wrap(spawnYaw - ownSyncYaw)` — the physical heading at
+ * the sync tap becomes the spawn facing, so the opponent is straight ahead
+ * immediately after sync, for host and guest alike. Translation is anchored
+ * at the spawn point (see `MultiplayerManager.spawnAnchored`), so broadcast
+ * poses and rendered opponents are spawn-relative. Pose broadcasts likewise
+ * send `localYaw + transform.yaw` (arena frame).
+ *
+ * **Legacy fallback** ([fromSync], only when no spawn yaw is known): both
+ * players point at the same physical spot and the paired poses define one
+ * shared frame:
  *
  * ```text
  * world        = R(yawH) * p_local + posH          (host device)

@@ -42,6 +42,7 @@ async fn main() {
         // port carries the page, the WebSocket and the health probe. Additive only:
         // the Android protocol on /ws is unchanged.
         .route("/", get(web_index))
+        .route("/index.html", get(web_index))
         .route("/manifest.webmanifest", get(web_manifest))
         .route("/icon.svg", get(web_icon_svg))
         .route("/apple-touch-icon.png", get(web_icon_png))
@@ -75,8 +76,13 @@ async fn health() -> &'static str {
     "ok"
 }
 /// `GET /` — the single-file web client (see `web/index.html`).
-async fn web_index() -> Html<&'static str> {
-    Html(include_str!("../../web/index.html"))
+/// `Cache-Control: no-cache` so a stale cached client never runs
+/// against a newer server after a deploy (mirrors the Worker).
+async fn web_index() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        Html(include_str!("../../web/index.html")),
+    )
 }
 
 /// `GET /manifest.webmanifest` — PWA manifest for Add to Home Screen.

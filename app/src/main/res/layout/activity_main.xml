@@ -337,6 +337,16 @@
                 android:textSize="10sp" />
 
             <TextView
+                android:id="@+id/ammoLabelText"
+                style="@style/Text.Mono"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="PELURU KAMU"
+                android:textColor="@color/accent_amber"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/ammoText"
                 style="@style/Text.Mono"
                 android:layout_width="wrap_content"
@@ -579,6 +589,18 @@
                 android:text="@string/lobby_subtitle"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
+
+            <!-- Unmistakable identity: app version + own player id/name. -->
+            <TextView
+                android:id="@+id/identityText"
+                style="@style/Text.Mono"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:textColor="@color/accent_amber"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                tools:text="v0.3.0 · KAMU: Player (P1)" />
 
             <TextView
                 android:layout_width="wrap_content"

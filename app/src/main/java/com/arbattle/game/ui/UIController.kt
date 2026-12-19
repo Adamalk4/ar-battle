@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.Button
 import kotlin.math.cos
 import kotlin.math.sin
+import com.arbattle.game.BuildConfig
 import com.arbattle.game.databinding.ActivityMainBinding
 import com.arbattle.game.game.MatchPhase
 import com.arbattle.game.game.MatchState
@@ -220,6 +221,10 @@ class UIController(
 
     fun updateHud(state: MatchState) {
         val local = state.localPlayer
+        // Identity line (lobby): version + who THIS device is, so two phones
+        // side by side can never be confused during playtests.
+        binding.identityText.text =
+            "v${BuildConfig.VERSION_NAME} · KAMU: ${local.displayName} (${local.id})"
         // Once inside a room, the toggle mirrors the room's real mode.
         if (roomCode != null && selectedMode != state.mode) setModeSelection(state.mode)
         binding.hpText.text = if (state.isVs && local.armor > 0) {

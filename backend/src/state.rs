@@ -23,7 +23,7 @@ use tokio::sync::RwLock;
 use crate::hit::{dot, length, normalize, ray_hits_sphere, shot_damage, sub, Vec3};
 use crate::model::{
     aim_from_yaw, fresh_loot, generate_room_code, is_weapon_id, next_loot_type, sanitize_name,
-    spawn_point, MatchConfig, MatchPhase, PlayerSlot, Room,
+    spawn_point, spawn_yaw, MatchConfig, MatchPhase, PlayerSlot, Room,
 };
 
 /// Per-connection context: which room and player slot this socket belongs to.
@@ -81,6 +81,7 @@ impl AppState {
             host.apply_vs_spawn(0);
         }
         let spawn_position = host.spawn_pos;
+        let spawn_yaw = host.current_spawn_yaw();
         let team = host.team.clone();
         room.players.push(host);
 
@@ -92,6 +93,7 @@ impl AppState {
             "player_id": "P1",
             "team": team,
             "spawn_position": spawn_position,
+            "spawn_yaw": spawn_yaw,
             "config": room.config,
             "players": players,
         });
@@ -168,6 +170,7 @@ impl AppState {
             room.refresh_vs_spawns();
         }
         let spawn_position = room.slot(&player_id).map(|s| s.spawn_pos).unwrap_or([0.0; 3]);
+        let spawn_yaw = room.slot(&player_id).map(|s| s.current_spawn_yaw()).unwrap_or(0.0);
 
         let players: Vec<Value> = room.players.iter().enumerate().map(|(i, s)| s.to_json(i == 0)).collect();
         let _ = tx.send(json!({
@@ -178,6 +181,7 @@ impl AppState {
             "team": team,
             "role": if spawn_index == 0 { "host" } else { "guest" },
             "spawn_position": spawn_position,
+            "spawn_yaw": spawn_yaw,
             "config": room.config,
             "players": players,
         }).to_string());
@@ -421,28 +425,30 @@ impl AppState {
             }
 
             let mut started = false;
+            // Broadcast on EVERY sync once both host+guest poses are
+            // present, not just the first: a bad first sync (e.g. iPad
+            // heading glitch) must be correctable by syncing again,
+            // including mid-match.
             if let (Some(hy), Some(hp), Some(gy), Some(gp)) =
                 (room.host_yaw, room.host_pos, room.guest_yaw, room.guest_pos)
             {
-                if !room.arena_synced {
-                    room.arena_synced = true;
-                    let synced: Vec<Value> = room
-                        .players
-                        .iter()
-                        .filter(|p| p.sync_pos.is_some())
-                        .map(|p| json!({ "id": p.id, "pos": p.sync_pos, "yaw": p.sync_yaw }))
-                        .collect();
-                    room.broadcast(json!({
-                        "type": "arena_sync",
-                        "host_yaw": hy,
-                        "host_pos": vec_to_json(hp),
-                        "guest_yaw": gy,
-                        "guest_pos": vec_to_json(gp),
-                        "players": synced,
-                    }));
-                    tracing::info!(room = %code, "arena synced");
-                    started = maybe_auto_start(room);
-                }
+                room.arena_synced = true;
+                let synced: Vec<Value> = room
+                    .players
+                    .iter()
+                    .filter(|p| p.sync_pos.is_some())
+                    .map(|p| json!({ "id": p.id, "pos": p.sync_pos, "yaw": p.sync_yaw }))
+                    .collect();
+                room.broadcast(json!({
+                    "type": "arena_sync",
+                    "host_yaw": hy,
+                    "host_pos": vec_to_json(hp),
+                    "guest_yaw": gy,
+                    "guest_pos": vec_to_json(gp),
+                    "players": synced,
+                }));
+                tracing::info!(room = %code, "arena synced");
+                started = maybe_auto_start(room);
             }
             started
         };
@@ -627,21 +633,38 @@ impl AppState {
         let mut rooms = self.rooms.write().await;
         let Some(room) = rooms.get_mut(&code) else { return };
 
+        // shooter/shooter_ammo identify whose magazine the HUD should
+        // show; read at reject time so an accepted-but-missed shot
+        // reports the post-spend count and an unspent rejection the
+        // unchanged count.
+        let reject = |room: &Room, reason: &str| {
+            let shooter_ammo = room
+                .slot(&shooter_id)
+                .map(|s| s.ammo)
+                .unwrap_or(room.config.weapons.pistol.mag_size);
+            room.send_to(&shooter_id, json!({
+                "type": "hit_rejected",
+                "reason": reason,
+                "shooter": shooter_id,
+                "shooter_ammo": shooter_ammo,
+            }));
+        };
+
         if room.phase != MatchPhase::Playing {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "match_not_live" }));
+            reject(room, "match_not_live");
             return;
         }
 
         let shooter_down = room.slot(&shooter_id).map(|s| s.down || s.health <= 0).unwrap_or(true);
         if shooter_down {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "shooter_down" }));
+            reject(room, "shooter_down");
             return;
         }
 
         // Non-finite origin/direction can never hit and must not reach the
         // damage math. Rejected as a miss, spending no ammo/cooldown.
         let (Some(raw_origin), Some(direction)) = (raw_origin, direction) else {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "miss" }));
+            reject(room, "miss");
             return;
         };
         // Anti-teleport clamp: origin far from the shooter's last pose is
@@ -669,11 +692,11 @@ impl AppState {
             .map(|s| (s.reload_ends_at.is_some(), s.ammo))
             .unwrap_or((false, 0));
         if reloading {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "reloading" }));
+            reject(room, "reloading");
             return;
         }
         if ammo <= 0 {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "empty" }));
+            reject(room, "empty");
             return;
         }
 
@@ -684,7 +707,7 @@ impl AppState {
             .map(|s| now.duration_since(s.last_shot).as_millis() < weapon.cooldown_ms as u128)
             .unwrap_or(false);
         if too_soon {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "cooldown" }));
+            reject(room, "cooldown");
             return;
         }
         if let Some(shooter) = room.slot_mut(&shooter_id) {
@@ -707,11 +730,11 @@ impl AppState {
         let enemies: Vec<&(String, Vec3, bool, bool)> =
             opponents.iter().filter(|(_, _, _, teammate)| !teammate).collect();
         if enemies.is_empty() {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "no_opponent" }));
+            reject(room, "no_opponent");
             return;
         }
         if enemies.iter().all(|(_, _, alive, _)| !alive) {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "target_down" }));
+            reject(room, "target_down");
             return;
         }
 
@@ -749,11 +772,11 @@ impl AppState {
             }
         }
         let Some((target_id, target_pos, target_is_teammate)) = target else {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "miss" }));
+            reject(room, "miss");
             return;
         };
         if target_is_teammate {
-            room.send_to(&shooter_id, json!({ "type": "hit_rejected", "reason": "friendly_fire" }));
+            reject(room, "friendly_fire");
             return;
         }
 
@@ -803,9 +826,11 @@ impl AppState {
             }
         }
 
+        let shooter_ammo = room.slot(&shooter_id).map(|s| s.ammo).unwrap_or(0);
         room.broadcast(json!({
             "type": "hit_confirmed",
             "shooter": shooter_id,
+            "shooter_ammo": shooter_ammo,
             "target": target_id,
             "target_id": target_id,
             "damage": damage,
@@ -1672,6 +1697,7 @@ mod tests {
     #[test]
     fn config_phase1_numbers() {
         let cfg = MatchConfig::default();
+        assert_eq!(cfg.server_version, "0.3.0");
         assert_eq!(cfg.body_damage, 18);
         assert_eq!(cfg.damage_per_hit, 18);
         assert_eq!(cfg.headshot_damage, 36);
@@ -1704,6 +1730,13 @@ mod tests {
             assert!(((x * x + z * z).sqrt() - 6.0).abs() < 1e-4);
         }
         assert_eq!(spawn_point(0), [0.0, 1.5, 6.0]);
+        // Opposite-first join order: P2 spawns across the arena from P1,
+        // facing back at them, then the other cardinal points.
+        assert_eq!(spawn_point(1), [0.0, 1.5, -6.0]);
+        assert_eq!(spawn_point(2), [6.0, 1.5, 0.0]);
+        assert_eq!(spawn_point(3), [-6.0, 1.5, 0.0]);
+        assert!(spawn_yaw(0).abs() < 1e-6);
+        assert!((spawn_yaw(1).abs() - std::f32::consts::PI).abs() < 1e-6);
     }
 
     #[test]
@@ -1744,6 +1777,8 @@ mod tests {
         assert_eq!(json["reloading"], false);
         assert_eq!(json["weapon"], "pistol");
         assert_eq!(json["alive"], true);
+        assert_eq!(json["spawn_position"], json!([0.0, 1.5, 6.0]));
+        assert!(json["spawn_yaw"].as_f64().unwrap().abs() < 1e-6);
     }
 
     #[test]

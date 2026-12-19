@@ -55,7 +55,13 @@ data class MatchState(
     /** Loot currently on the arena floor. */
     val loot: List<Protocol.LootItem> = emptyList(),
     /** This player's arena spawn from the server; null on old servers. */
-    val spawnPosition: Vector3? = null
+    val spawnPosition: Vector3? = null,
+    /**
+     * Arena yaw this player should face at spawn (toward centre/opponents).
+     * From the server's `spawn_yaw`, or derived from [spawnPosition] on old
+     * servers; null until a spawn is known. Drives auto-face at arena sync.
+     */
+    val spawnYaw: Float? = null
 ) {
     /** Everyone except the local player. */
     val opponents: List<PlayerState> get() = allPlayers.filter { it.id != localPlayer.id }

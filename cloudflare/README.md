@@ -42,7 +42,11 @@ dan web client (iPad/browser) bisa nyambung tanpa berubah cara mainnya.
   12 m, lalu turun linear ke 60% di 25 m (`damage = max(1, round(base *
   (1 - 0,4*(jarak-12)/13)))` untuk jarak > 12 m).
 - **`hit_confirmed`** sekarang bawa `damage` (int, sesudah falloff) dan
-  `headshot` (bool), di samping field lama `shooter`/`target`/`target_health`.
+  `headshot` (bool), di samping field lama `shooter`/`target`/`target_health`,
+  plus `shooter_ammo` (sisa magasin penembak sesudah tembakan). Semua
+  `hit_rejected` juga bawa `shooter` + `shooter_ammo` (sesudah peluru
+  kepakai kalau tembakannya diterima, utuh kalau ditolak sebelum nembak)
+  biar HUD client nggak salah nunjukin magasin siapa.
 - **Magasin**: 12 peluru, reload 1600 ms, dipegang server per pemain. Tiap
   tembakan yang diterima (kena atau miss) makan 1 peluru. Nembak pas
   magasin kosong -> `hit_rejected` reason `empty`; nembak pas lagi reload
@@ -61,7 +65,8 @@ dan web client (iPad/browser) bisa nyambung tanpa berubah cara mainnya.
   diperbarui (`damage_per_hit: 18` = alias damage badan,
   `player_marker_radius_m: 0.45`, `hit_angular_tolerance_rad: 0.055`) dan
   ada field baru `mag_size: 12`, `reload_ms: 1600`, `body_damage: 18`,
-  `headshot_damage: 36`.
+  `headshot_damage: 36`, dan `server_version: "0.3.0"` (client bisa
+  deteksi client cache lama lawan server baru).
 
 ## FFA 8 pemain, senjata, loot (Phase 2)
 
@@ -69,10 +74,19 @@ dan web client (iPad/browser) bisa nyambung tanpa berubah cara mainnya.
   `error room_full`. Join pas match lagi jalan (countdown/playing) ->
   `error in_progress`, walau slot masih kosong. Join di lobby/ended boleh.
 - **Spawn**: 8 titik melingkar radius 6 m dari pusat arena, y=1,5,
-  menghadap pusat. Server assign index bebas; `room_created`/`joined`
-  bawa `spawn_position` pemain itu, `state` bawa posisi semua pemain.
-  Origin tembakan yang >3 m dari pose terakhir penembak di-clamp balik
-  ke pose itu (anti-teleport kasar).
+  menghadap pusat. Urutan join ngisi slot ring **berhadapan duluan**
+  (`SPAWN_ORDER = [0,4,2,6,1,5,3,7]`): P1 di `[0,1.5,6]`, P2 di
+  `[0,1.5,-6]` saling berhadapan, lalu titik kardinal lain, baru
+  diagonal. `room_created`/`joined` bawa `spawn_position` +
+  `spawn_yaw` pemain itu (yaw menghadap arena/tim lawan dari spawn,
+  buat client auto-face lawan pas align arena), dan tiap
+  `state.players[]` juga bawa `spawn_yaw`. Origin tembakan yang >3 m
+  dari pose terakhir penembak di-clamp balik ke pose itu
+  (anti-teleport kasar).
+- **Re-sync arena**: `arena_sync` di-broadcast **tiap** `sync_arena`
+  begitu pose host+pemain kedua dua-duanya ada, bukan cuma sekali —
+  sync pertama yang jelek (mis. heading iPad glitch) bisa dibenerin
+  dengan sync ulang, termasuk tengah match.
 - **Lobby/start**: `state` broadcast tiap roster/ready berubah. Match
   auto-start kalau >=2 pemain, semua ready, dan arena sudah sync
   (host+pemain kedua). Host boleh `{type:"start_match"}` kalau >=2
@@ -89,9 +103,9 @@ dan web client (iPad/browser) bisa nyambung tanpa berubah cara mainnya.
   radius senjata aktif. `hit_confirmed` tambah `target_id` dan
   `killed` (bool). `state.players[]`: `id,name,pos/position,yaw,aim,
   health/hp,score,kills,deaths,alive,weapon,ammo,reloading,ready,
-  is_host,spawn_position (is_host = players[0], client ngikutin ini
-  buat host migration; spawn_position berubah pas respawn, client
-  wajib adopsi spawn sendiri dari state)`.
+  `is_host,spawn_position,spawn_yaw (is_host = players[0], client
+  ngikutin ini buat host migration; spawn_position berubah pas
+  respawn, client wajib adopsi spawn sendiri dari state)`.
 - **Senjata** (`config.weapons`): pistol 18/36 cd450 mag12 reload1600
   range25 falloff>12; smg 10/20 cd150 mag30 reload2000 range20
   falloff>8; sniper 55/110 cd1500 mag5 reload2600 range40 falloff>30
@@ -143,8 +157,9 @@ Semua angka ada di `config.vs` (`rounds_to_win: 4`,
   `[-4.5, -1.5, 1.5, 4.5]`, y=1,5, saling berhadapan (A menghadap +X,
   yaw=-PI/2; B menghadap -X, yaw=PI/2). Slot persisten per pemain
   (slot bebas terendah pas join/switch), jadi rekan setim nggak pindah
-  spawn gara-gara ada yang switch/keluar. `spawn_position` di
-  `room_created`/`joined`/`state` ngikutin spawn VS ini.
+  spawn gara-gara ada yang switch/keluar. `spawn_position` +
+  `spawn_yaw` (A `-PI/2`, B `PI/2`) di `room_created`/`joined`/`state`
+  ngikutin spawn VS ini.
 - **Ganti tim**: `{type:"switch_team", team:"A"|"B"}` cuma di lobby,
   tim tujuan harus <4. Error: `invalid_team`, `team_full`,
   `team_locked` (bukan lobby / bukan VS). Sukses -> broadcast `state`.

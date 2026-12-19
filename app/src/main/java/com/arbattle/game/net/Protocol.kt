@@ -183,6 +183,8 @@ object Protocol {
             val config: GameConfig,
             /** Arena spawn for this player; null on old servers. */
             val spawnPosition: Vector3? = null,
+            /** Arena yaw to face at spawn (toward centre/opponents); null on old servers. */
+            val spawnYaw: Float? = null,
             /** "ffa" / "vs"; old servers omit it and mean FFA. */
             val mode: String = MODE_FFA,
             /** Roster when the server includes it (VS team assignment). */
@@ -198,7 +200,9 @@ object Protocol {
             val config: GameConfig,
             val players: List<RemotePlayer>,
             val spawnPosition: Vector3? = null,
-            val mode: String = MODE_FFA
+            val mode: String = MODE_FFA,
+            /** Arena yaw to face at spawn; null on old servers. */
+            val spawnYaw: Float? = null
         ) : ServerMessage() {
             override val type = TYPE_JOINED
         }
@@ -309,12 +313,20 @@ object Protocol {
             /** VS armor split: damage absorbed by armor / dealt to HP / armor left. */
             val armorDamage: Int? = null,
             val hpDamage: Int? = null,
-            val targetArmor: Int? = null
+            val targetArmor: Int? = null,
+            /** Shooter's magazine after the shot; only the shooter applies it. */
+            val shooterAmmo: Int? = null
         ) : ServerMessage() {
             override val type = TYPE_HIT_CONFIRMED
         }
 
-        data class HitRejected(val reason: String) : ServerMessage() {
+        data class HitRejected(
+            val reason: String,
+            /** Who fired; the message is only sent to the shooter. */
+            val shooter: String? = null,
+            /** Shooter's authoritative magazine after the rejected shot. */
+            val shooterAmmo: Int? = null
+        ) : ServerMessage() {
             override val type = TYPE_HIT_REJECTED
         }
 
@@ -376,6 +388,8 @@ object Protocol {
         val isHost: Boolean = false,
         /** Server spawn point; changes on respawn, own entry drives pose origin. */
         val spawnPosition: Vector3? = null,
+        /** Arena yaw to face at spawn; null on old servers. */
+        val spawnYaw: Float? = null,
         /** VS team "A"/"B"; null in FFA / on old servers. */
         val team: String? = null,
         /** VS economy; null when the server predates VS (keep local values). */
@@ -416,6 +430,7 @@ object Protocol {
                 playerId = json.optString("player_id"),
                 config = readConfig(json.optJSONObject("config")),
                 spawnPosition = readSpawn(json),
+                spawnYaw = optNullableFloat(json, "spawn_yaw"),
                 mode = readMode(json) ?: MODE_FFA,
                 players = readPlayers(json.optJSONArray("players"))
             )
@@ -427,7 +442,8 @@ object Protocol {
                 config = readConfig(json.optJSONObject("config")),
                 players = readPlayers(json.optJSONArray("players")),
                 spawnPosition = readSpawn(json),
-                mode = readMode(json) ?: MODE_FFA
+                mode = readMode(json) ?: MODE_FFA,
+                spawnYaw = optNullableFloat(json, "spawn_yaw")
             )
 
             TYPE_PLAYER_JOINED -> ServerMessage.PlayerJoined(
@@ -529,10 +545,15 @@ object Protocol {
                 headshot = json.optBoolean("headshot", false),
                 armorDamage = optNullableInt(json, "armor_damage"),
                 hpDamage = optNullableInt(json, "hp_damage"),
-                targetArmor = optNullableInt(json, "target_armor")
+                targetArmor = optNullableInt(json, "target_armor"),
+                shooterAmmo = optNullableInt(json, "shooter_ammo")?.coerceIn(0, 1_000)
             )
 
-            TYPE_HIT_REJECTED -> ServerMessage.HitRejected(reason = json.optString("reason"))
+            TYPE_HIT_REJECTED -> ServerMessage.HitRejected(
+                reason = json.optString("reason"),
+                shooter = optNullableString(json, "shooter"),
+                shooterAmmo = optNullableInt(json, "shooter_ammo")?.coerceIn(0, 1_000)
+            )
 
             TYPE_MATCH_END -> ServerMessage.MatchEnd(
                 // VS sends winner_id:null; org.json would stringify that as "null".
@@ -572,6 +593,12 @@ object Protocol {
         return json.optString(key).trim().ifEmpty { null }
             ?.takeUnless { it == "null" }
     }
+
+    /** Float field or null when absent / JSON null / non-finite (old servers). */
+    fun optNullableFloat(json: JSONObject, key: String): Float? =
+        if (json.has(key) && !json.isNull(key)) {
+            json.optDouble(key, Double.NaN).takeIf { it.isFinite() }?.toFloat()
+        } else null
 
     /** Int field or null when absent / JSON null (old servers omit VS fields). */
     fun optNullableInt(json: JSONObject, key: String): Int? =
@@ -668,6 +695,7 @@ object Protocol {
                 weapon = o.optString("weapon").ifEmpty { null },
                 isHost = o.optBoolean("is_host", o.optBoolean("host", false)),
                 spawnPosition = readSpawn(o),
+                spawnYaw = optNullableFloat(o, "spawn_yaw"),
                 team = readTeam(o),
                 money = optNullableInt(o, "money")?.coerceAtLeast(0),
                 armor = optNullableInt(o, "armor")?.coerceIn(0, VS_MAX_ARMOR),

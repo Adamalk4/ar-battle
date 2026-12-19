@@ -42,6 +42,7 @@ export interface Env {
 // ---------------------------------------------------------------------------
 
 const CONFIG = {
+  server_version: "0.3.0",
   max_health: 100,
   // Phase 1 real-FPS tuning. damage_per_hit is kept as the legacy alias of
   // body_damage so older clients reading it get the body-shot value.
@@ -154,10 +155,23 @@ function nextLootType(type: LootType): LootType {
   return LOOT_CYCLE[(LOOT_CYCLE.indexOf(type) + 1) % LOOT_CYCLE.length];
 }
 
-/** Eight spawn points on a 6 m circle, y=1.5, facing the centre. */
+/**
+ * Eight spawn points on a 6 m circle, y=1.5, facing the centre.
+ * Join order fills ring slots opposite-first (SPAWN_ORDER) so the first
+ * two players spawn facing each other across the arena — P1 at
+ * [0, 1.5, 6], P2 at [0, 1.5, -6] — instead of 45 degrees apart with
+ * the opponent marker offscreen. Later joiners fill the remaining
+ * cardinal points, then the diagonals.
+ */
+const SPAWN_ORDER = [0, 4, 2, 6, 1, 5, 3, 7];
+
 function spawnPoint(index: number): Vec3 {
-  const angle = (index * Math.PI) / 4;
-  return [6 * Math.sin(angle), 1.5, 6 * Math.cos(angle)];
+  const slot = SPAWN_ORDER[index % SPAWN_ORDER.length];
+  const angle = (slot * Math.PI) / 4;
+  // Snap sin/cos epsilon at the cardinal points to an exact 0 so spawns
+  // serialise as e.g. [0, 1.5, -6], not [7.3e-16, 1.5, -6].
+  const snap = (v: number): number => (Math.abs(v) < 1e-9 ? 0 : v);
+  return [snap(6 * Math.sin(angle)), 1.5, snap(6 * Math.cos(angle))];
 }
 
 function spawnYaw(index: number): number {
@@ -412,6 +426,9 @@ function playerJson(
     alive: !p.down && p.health > 0,
     weapon: p.weapon ?? "pistol",
     spawn_position: spawnPositionFor(room, p),
+    // Yaw facing the arena/opposing team from spawn; clients use it to
+    // auto-face the opponent when aligning to the arena transform.
+    spawn_yaw: spawnYawFor(room, p),
     // ?? guards rooms persisted before Phase 1 (no ammo fields stored).
     ammo: p.ammo ?? WEAPONS[p.weapon ?? "pistol"].mag_size,
     reloading: p.reloadEndsAt != null && Date.now() < p.reloadEndsAt,
@@ -866,6 +883,7 @@ export class Room extends DurableObject<Env> {
           team: host.team,
           player_id: "P1",
           spawn_position: spawnPositionFor(this.state, host),
+          spawn_yaw: spawnYawFor(this.state, host),
           config: CONFIG,
           players: this.playersJson(),
         }),
@@ -966,6 +984,7 @@ export class Room extends DurableObject<Env> {
           player_id: playerId,
           role: spawnIndex === 0 ? "host" : "guest",
           spawn_position: spawnPositionFor(room, joiner),
+          spawn_yaw: spawnYawFor(room, joiner),
           config: CONFIG,
           players: this.playersJson(),
         }),
@@ -1149,12 +1168,14 @@ export class Room extends DurableObject<Env> {
       room.guestPos = pos;
     }
     await this.persist();
+    // Broadcast on EVERY sync once both host+guest poses are present,
+    // not just the first: a bad first sync (e.g. iPad heading glitch)
+    // must be correctable by syncing again, including mid-match.
     if (
       room.hostYaw !== null &&
       room.hostPos !== null &&
       room.guestYaw !== null &&
-      room.guestPos !== null &&
-      !room.arenaSynced
+      room.guestPos !== null
     ) {
       room.arenaSynced = true;
       await this.persist();
@@ -1543,8 +1564,18 @@ export class Room extends DurableObject<Env> {
     msg: Record<string, unknown>,
   ): Promise<Outbound[]> {
     const room = this.state!;
-    const reject = (reason: string): Outbound[] =>
-      this.sendTo(shooterId, { type: "hit_rejected", reason });
+    // shooter/shooter_ammo identify whose magazine the HUD should show;
+    // read at reject time so an accepted-but-missed shot reports the
+    // post-spend count and an unspent rejection the unchanged count.
+    const reject = (reason: string): Outbound[] => {
+      const s = this.slot(shooterId);
+      return this.sendTo(shooterId, {
+        type: "hit_rejected",
+        reason,
+        shooter: shooterId,
+        shooter_ammo: s?.ammo ?? WEAPONS[s?.weapon ?? "pistol"].mag_size,
+      });
+    };
 
     if (room.phase !== "playing") return reject("match_not_live");
 
@@ -1681,6 +1712,7 @@ export class Room extends DurableObject<Env> {
       this.broadcast({
         type: "hit_confirmed",
         shooter: shooterId,
+        shooter_ammo: shooter.ammo,
         target: target.id,
         target_id: target.id,
         damage,
@@ -2371,6 +2403,14 @@ function generateRoomCode(): string {
 // Worker entry: /health, /ws -> Hub, everything else -> static web client.
 // ---------------------------------------------------------------------------
 
+const NO_CACHE_PATHS = new Set([
+  "/",
+  "/index.html",
+  "/download",
+  "/download.html",
+  "/ar-battle.apk",
+]);
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -2383,11 +2423,18 @@ export default {
       const hub = env.HUB.get(env.HUB.idFromName("lobby"));
       return hub.fetch(request);
     }
-    if (url.pathname === "/download") {
-      // Friendly URL for the APK download page. Static Assets html_handling
-      // maps /download -> web/download.html itself; rewriting to
-      // /download.html here would 307 back to /download (redirect loop).
-      return env.ASSETS.fetch(request);
+    // HTML/APK must revalidate on every load (no-cache): a stale cached
+    // web client or APK after a deploy caused version skew in playtests.
+    // Pass the original request through untouched — Static Assets
+    // html_handling maps /download -> web/download.html itself, and
+    // rewriting to /download.html here would 307 back to /download
+    // (redirect loop). Only the response header is added; status and
+    // other headers are preserved.
+    if (NO_CACHE_PATHS.has(url.pathname)) {
+      const response = await env.ASSETS.fetch(request);
+      const wrapped = new Response(response.body, response);
+      wrapped.headers.set("Cache-Control", "no-cache");
+      return wrapped;
     }
     return env.ASSETS.fetch(request);
   },

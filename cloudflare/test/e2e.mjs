@@ -67,6 +67,11 @@ const manifest = await fetch(`${BASE}/manifest.webmanifest`);
 check("GET /manifest.webmanifest", manifest.status === 200);
 const icon = await fetch(`${BASE}/apple-touch-icon.png`);
 check("GET /apple-touch-icon.png", icon.status === 200);
+const download = await fetch(`${BASE}/download`);
+check("GET /download -> 200 + Cache-Control no-cache",
+  download.status === 200 &&
+  (download.headers.get("cache-control") ?? "").includes("no-cache"),
+  `cache-control=${download.headers.get("cache-control")}`);
 
 // --- Room lifecycle ---------------------------------------------------------
 const host = new Client("host");
@@ -89,7 +94,9 @@ check("create_room -> room_created P1 + code + config",
   created.config?.weapon_range_m === 25 && created.config?.max_players === 8 &&
   created.config?.weapons?.smg?.mag_size === 30 &&
   created.config?.weapons?.sniper?.headshot_damage === 110 &&
-  created.spawn_position?.[2] === 6,
+  created.config?.server_version === "0.3.0" &&
+  JSON.stringify(created.spawn_position) === JSON.stringify([0, 1.5, 6]) &&
+  Math.abs(created.spawn_yaw) < 1e-9,
   `room=${created.room}`);
 const code = created.room;
 
@@ -99,8 +106,13 @@ check("ping -> pong", true);
 
 guest.send({ type: "join_room", room: code.toLowerCase(), name: "Adek (Web)" });
 const joined = await guest.waitFor("joined");
-check("join_room -> joined P2 guest with roster",
-  joined.player_id === "P2" && joined.role === "guest" && joined.players?.length === 2);
+check("join_room -> joined P2 guest opposite host spawn [0,1.5,-6] + spawn_yaw PI",
+  joined.player_id === "P2" && joined.role === "guest" && joined.players?.length === 2 &&
+  JSON.stringify(joined.spawn_position) === JSON.stringify([0, 1.5, -6]) &&
+  Math.abs(Math.abs(joined.spawn_yaw) - Math.PI) < 1e-9 &&
+  Math.abs(joined.players.find((pl) => pl.id === "P1").spawn_yaw) < 1e-9 &&
+  Math.abs(Math.abs(joined.players.find((pl) => pl.id === "P2").spawn_yaw) - Math.PI) < 1e-9,
+  `spawn=${joined.spawn_position} spawn_yaw=${joined.spawn_yaw}`);
 const playerJoined = await host.waitFor("player_joined");
 check("host gets player_joined", playerJoined.player_id === "P2" && playerJoined.name === "Adek (Web)");
 
@@ -113,7 +125,7 @@ const doubleJoin = await guest.waitFor("error", 8000, (m) => m.code === "already
 check("double join_room -> already_in_room", !!doubleJoin);
 
 // --- Sync + ready + start ---------------------------------------------------
-host.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 0] });
+host.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
 guest.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 const sync = await host.waitFor("arena_sync");
 await guest.waitFor("arena_sync");
@@ -130,7 +142,7 @@ await guest.waitFor("match_start");
 check("match_start round 1 countdown 3000", start.round === 1 && start.starts_in_ms === 3000);
 
 // Poses during countdown so positions are set when play begins.
-host.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0 });
+host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
 guest.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI });
 
 const state = await host.waitFor("state", 8000, (m) => m.phase === "playing");
@@ -159,9 +171,11 @@ check("ping still answered after malformed/oversize", true);
 
 // Non-finite fire direction: rejected as miss, no ammo/cooldown spent
 // (the body hit right after must land immediately with a full mag).
-host.ws.send('{"type":"fire","origin":[0,1.5,0],"direction":[null,0,0]}');
+host.ws.send('{"type":"fire","origin":[0,1.5,6],"direction":[null,0,0]}');
 const invalidFire = await host.waitFor("hit_rejected");
-check("fire with null direction -> miss, nothing spent", invalidFire.reason === "miss");
+check("fire with null direction -> miss, nothing spent",
+  invalidFire.reason === "miss" && invalidFire.shooter === "P1" &&
+  invalidFire.shooter_ammo === 12);
 
 // Extreme pose clamps to 100 m; non-finite pose is ignored (last good kept).
 await sleep(60);
@@ -178,10 +192,10 @@ check("pose with null coord ignored, position unchanged",
   afterNullPose.players.find((pl) => pl.id === "P1").pos[0] === 100 &&
   afterNullPose.players.every((pl) => pl.pos.every(Number.isFinite) && Number.isFinite(pl.health)));
 await sleep(60);
-host.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0 });
+host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
 
 // Pose spam: 100 poses at once are capped server-side, server stays alive.
-for (let i = 0; i < 100; i++) host.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0 });
+for (let i = 0; i < 100; i++) host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
 host.send({ type: "ping" });
 await host.waitFor("pong");
 check("100-pose spam -> server alive, pong answered", true);
@@ -189,34 +203,41 @@ check("100-pose spam -> server alive, pong answered", true);
 // --- Fire: body hit, cooldown, miss, headshot ------------------------------
 // Host ammo accounting below: body hit 12->11, cooldown reject (no round
 // spent), miss 11->10, headshot 10->9, then 9 sky misses empty the mag.
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const hit = await host.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P1");
 await guest.waitFor("hit_confirmed");
-check("host body hit guest 100 -> 82, damage 18, not headshot",
-  hit.target === "P2" && hit.damage === 18 && hit.headshot === false && hit.target_health === 82);
+check("host body hit guest 100 -> 82, damage 18, not headshot, shooter_ammo 11",
+  hit.target === "P2" && hit.damage === 18 && hit.headshot === false &&
+  hit.target_health === 82 && hit.shooter_ammo === 11);
 
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const cooldown = await host.waitFor("hit_rejected");
-check("immediate refire -> cooldown", cooldown.reason === "cooldown");
+check("immediate refire -> cooldown, shooter_ammo unchanged 11",
+  cooldown.reason === "cooldown" && cooldown.shooter === "P1" &&
+  cooldown.shooter_ammo === 11);
 
 await sleep(550);
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [1, 0, 0] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [1, 0, 0] });
 const miss = await host.waitFor("hit_rejected");
-check("sideways fire -> miss (round spent)", miss.reason === "miss");
+check("sideways fire -> miss (round spent, shooter_ammo 10)",
+  miss.reason === "miss" && miss.shooter === "P1" && miss.shooter_ammo === 10);
 
 guest.send({ type: "fire", origin: [0, 1.5, -6], direction: [0, 0, 1] });
 const guestHit = await guest.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P2");
-check("guest body hit host 100 -> 82",
-  guestHit.damage === 18 && guestHit.headshot === false && guestHit.target_health === 82);
+check("guest body hit host 100 -> 82, shooter_ammo 11",
+  guestHit.damage === 18 && guestHit.headshot === false &&
+  guestHit.target_health === 82 && guestHit.shooter_ammo === 11);
 
-// Headshot: aim 0.3 m above guest centre at 6 m. Closest-point offset
-// ~0.30 m > 0.22 headshot line; aim angle atan(0.3/6) ~ 0.050 rad is
-// inside the 0.055 tolerance, so it hits for 36 (guest 82 -> 46).
+// Headshot: aim 0.3 m above guest centre at 12 m (spawn to spawn).
+// Closest-point offset ~0.30 m > 0.22 headshot line; aim angle
+// atan(0.3/12) ~ 0.025 rad is inside the 0.055 tolerance, and 12 m is
+// exactly the pistol falloff start, so it hits for 36 (guest 82 -> 46).
 await sleep(550);
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0.3, -6] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0.3, -12] });
 const headshot = await host.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P1");
-check("host headshot guest 82 -> 46, damage 36, headshot true",
-  headshot.damage === 36 && headshot.headshot === true && headshot.target_health === 46);
+check("host headshot guest 82 -> 46, damage 36, headshot true, shooter_ammo 9",
+  headshot.damage === 36 && headshot.headshot === true &&
+  headshot.target_health === 46 && headshot.shooter_ammo === 9);
 
 const ammoState = await host.waitFor("state", 8000, (m) =>
   m.players?.find((pl) => pl.id === "P1")?.ammo === 9 &&
@@ -226,15 +247,20 @@ check("state shows ammo spent (host 9, guest 11)", !!ammoState);
 // --- Empty magazine + reload -------------------------------------------------
 for (let i = 0; i < 9; i++) {
   await sleep(500);
-  host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 1, 0] });
+  host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 1, 0] });
   const skyMiss = await host.waitFor("hit_rejected");
-  if (skyMiss.reason !== "miss") check(`sky miss ${i + 1}/9`, false, skyMiss.reason);
+  if (skyMiss.reason !== "miss" || skyMiss.shooter !== "P1" ||
+      skyMiss.shooter_ammo !== 8 - i) {
+    check(`sky miss ${i + 1}/9`, false,
+      `${skyMiss.reason} shooter=${skyMiss.shooter} ammo=${skyMiss.shooter_ammo}`);
+  }
 }
 check("9 sky misses emptied the magazine (12 accepted shots)", true);
 
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const empty = await host.waitFor("hit_rejected");
-check("13th shot -> empty", empty.reason === "empty");
+check("13th shot -> empty, shooter_ammo 0",
+  empty.reason === "empty" && empty.shooter === "P1" && empty.shooter_ammo === 0);
 
 host.queue = host.queue.filter((m) => m.type !== "state");
 host.send({ type: "reload" });
@@ -243,9 +269,10 @@ const reloadingState = await host.waitFor("state", 4000, (m) =>
 check("reload -> immediate state reloading:true, ammo 0",
   reloadingState.players.find((pl) => pl.id === "P1").ammo === 0);
 
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const reloading = await host.waitFor("hit_rejected");
-check("fire during reload -> reloading", reloading.reason === "reloading");
+check("fire during reload -> reloading, shooter_ammo 0",
+  reloading.reason === "reloading" && reloading.shooter_ammo === 0);
 
 host.queue = host.queue.filter((m) => m.type !== "state");
 const reloadedState = await host.waitFor("state", 4000, (m) => {
@@ -254,10 +281,11 @@ const reloadedState = await host.waitFor("state", 4000, (m) => {
 });
 check("after 1.6s state shows ammo 12 reloading:false", !!reloadedState);
 
-host.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+host.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const afterReload = await host.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P1");
-check("fire works after reload, guest 46 -> 28",
-  afterReload.damage === 18 && afterReload.target_health === 28);
+check("fire works after reload, guest 46 -> 28, shooter_ammo 11",
+  afterReload.damage === 18 && afterReload.target_health === 28 &&
+  afterReload.shooter_ammo === 11);
 
 // --- Rematch + disconnect ---------------------------------------------------
 host.send({ type: "rematch_request" });
@@ -266,7 +294,7 @@ const reset = await host.waitFor("rematch_state", 8000, (m) => m.reset === true)
 check("rematch both vote -> reset to lobby", reset.reset === true);
 
 // Round 2: health and ammo reset on rematch/match start.
-host.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 0] });
+host.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
 guest.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 await host.waitFor("arena_sync");
 await guest.waitFor("arena_sync");
@@ -277,7 +305,7 @@ host.send({ type: "start_match" });
 const start2 = await host.waitFor("match_start");
 await guest.waitFor("match_start");
 check("rematch round 2 starts", start2.round === 2);
-host.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0 });
+host.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0 });
 guest.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI });
 host.queue = host.queue.filter((m) => m.type !== "state");
 const state2 = await host.waitFor("state", 8000, (m) => m.phase === "playing");
@@ -288,6 +316,116 @@ guest.close();
 const left = await host.waitFor("player_left");
 check("guest disconnect -> player_left P2", left.player_id === "P2");
 host.close();
+
+
+// --- iPad playtest regressions: opposite spawns, re-sync, ammo isolation,
+// --- aim transform ----------------------------------------------------------
+// P1 [0,1.5,6] yaw 0 and P2 [0,1.5,-6] yaw PI face each other. The guest
+// (iPad) syncs with an arbitrary device heading (2.1 rad); the client
+// transform tfYaw = spawn_yaw - sync_yaw must rotate the device forward
+// vector onto arena +Z (toward the host) for the shot to hit.
+const hPad = new Client("hPad"), gPad = new Client("gPad");
+await Promise.all([hPad.opened, gPad.opened]);
+hPad.send({ type: "create_room", name: "PadHost" });
+const createdPad = await hPad.waitFor("room_created");
+gPad.send({ type: "join_room", room: createdPad.room, name: "PadGuest" });
+const joinedPad = await gPad.waitFor("joined");
+await hPad.waitFor("player_joined");
+check("iPad room: host/guest opposite spawns + spawn_yaw + server_version",
+  JSON.stringify(createdPad.spawn_position) === JSON.stringify([0, 1.5, 6]) &&
+  Math.abs(createdPad.spawn_yaw) < 1e-9 &&
+  JSON.stringify(joinedPad.spawn_position) === JSON.stringify([0, 1.5, -6]) &&
+  Math.abs(Math.abs(joinedPad.spawn_yaw) - Math.PI) < 1e-9 &&
+  joinedPad.config?.server_version === "0.3.0",
+  `guest spawn=${joinedPad.spawn_position} spawn_yaw=${joinedPad.spawn_yaw}`);
+
+// First sync, then a re-sync with corrected headings: the second sync
+// must broadcast arena_sync again (a bad first sync is not sticky).
+hPad.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
+gPad.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
+const syncPad1 = await hPad.waitFor("arena_sync");
+await gPad.waitFor("arena_sync");
+check("iPad first arena_sync guest_yaw 0", syncPad1.guest_yaw === 0);
+const guestSyncYaw = 2.1;
+hPad.send({ type: "sync_arena", role: "host", yaw: -0.2, pos: [0, 1.5, 6] });
+gPad.send({ type: "sync_arena", role: "guest", yaw: guestSyncYaw, pos: [0, 1.5, -6] });
+// Each sync_arena broadcasts once both poses exist, so wait for the
+// broadcast carrying both new headings, not the intermediate one.
+const resyncPred = (m) =>
+  Math.abs(m.host_yaw + 0.2) < 1e-9 && Math.abs(m.guest_yaw - guestSyncYaw) < 1e-9;
+const resyncPad = await hPad.waitFor("arena_sync", 8000, resyncPred);
+const resyncPadGuest = await gPad.waitFor("arena_sync", 8000, resyncPred);
+check("re-sync broadcasts arena_sync again with new host/guest yaw to both",
+  !!resyncPad && !!resyncPadGuest);
+
+hPad.send({ type: "ready", value: true });
+gPad.send({ type: "ready", value: true });
+await hPad.waitFor("ready_state", 8000, (m) => m.player_id === "P2" && m.ready === true);
+hPad.send({ type: "start_match" });
+await hPad.waitFor("match_start");
+await gPad.waitFor("match_start");
+hPad.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0, aim: [0, 0, -1] });
+gPad.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI, aim: [0, 0, 1] });
+await hPad.waitFor("state", 8000, (m) => m.phase === "playing");
+
+// Ammo isolation: guest fires 3 sky misses; only P2's magazine drops.
+let isolationOk = true;
+for (let i = 0; i < 3; i++) {
+  if (i > 0) await sleep(550); // pistol cooldown 450 ms
+  gPad.send({ type: "fire", origin: [0, 1.5, -6], direction: [0, 1, 0] });
+  const rej = await gPad.waitFor("hit_rejected");
+  if (rej.reason !== "miss" || rej.shooter !== "P2" || rej.shooter_ammo !== 11 - i) {
+    isolationOk = false;
+    check(`guest sky miss ${i + 1}/3`, false,
+      `${rej.reason} shooter=${rej.shooter} ammo=${rej.shooter_ammo}`);
+  }
+}
+const ammoPred = (m) =>
+  m.players?.find((pl) => pl.id === "P1")?.ammo === 12 &&
+  m.players?.find((pl) => pl.id === "P2")?.ammo === 9;
+const isoHostState = await hPad.waitFor("state", 8000, ammoPred);
+const isoGuestState = await gPad.waitFor("state", 8000, ammoPred);
+check("ammo isolation: guest 3 sky misses, P1 ammo 12 / P2 ammo 9 in both states",
+  isolationOk && !!isoHostState && !!isoGuestState);
+
+// iPad aim harness: rotate the device forward (from guest sync yaw) by
+// tfYaw = spawn_yaw - sync_yaw; the result must point at the host (+Z).
+const forwardFromYaw = (yaw) => [-Math.sin(yaw), 0, -Math.cos(yaw)];
+const rotYaw = (a, [x, y, z]) => [
+  x * Math.cos(a) + z * Math.sin(a),
+  y,
+  -x * Math.sin(a) + z * Math.cos(a),
+];
+const tfYaw = joinedPad.spawn_yaw - guestSyncYaw;
+const aimDir = rotYaw(tfYaw, forwardFromYaw(guestSyncYaw));
+await sleep(550);
+gPad.send({ type: "fire", origin: [0, 1.5, -6], direction: aimDir });
+const padHit = await gPad.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P2");
+check("iPad aim transform: guest shot toward host hits 100 -> 82, shooter_ammo 8",
+  Math.abs(aimDir[0]) < 1e-9 && Math.abs(aimDir[2] - 1) < 1e-9 &&
+  padHit.target_id === "P1" && padHit.damage === 18 &&
+  padHit.target_health === 82 && padHit.shooter_ammo === 8,
+  `dir=${aimDir.map((v) => v.toFixed(3))}`);
+await sleep(550);
+gPad.send({
+  type: "fire",
+  origin: [0, 1.5, -6],
+  direction: aimDir.map((v) => -v),
+});
+const padAway = await gPad.waitFor("hit_rejected");
+check("iPad aim facing away (dir negated) -> miss, shooter_ammo 7",
+  padAway.reason === "miss" && padAway.shooter === "P2" && padAway.shooter_ammo === 7);
+
+// Re-sync is also allowed mid-match and broadcasts the corrected yaw.
+hPad.send({ type: "sync_arena", role: "host", yaw: -0.1, pos: [0, 1.5, 6] });
+gPad.send({ type: "sync_arena", role: "guest", yaw: 2.2, pos: [0, 1.5, -6] });
+const midPred = (m) =>
+  Math.abs(m.host_yaw + 0.1) < 1e-9 && Math.abs(m.guest_yaw - 2.2) < 1e-9;
+const midResync = await hPad.waitFor("arena_sync", 8000, midPred);
+const midResyncGuest = await gPad.waitFor("arena_sync", 8000, midPred);
+check("mid-match re-sync broadcasts arena_sync with new yaw to both",
+  !!midResync && !!midResyncGuest);
+hPad.close(); gPad.close();
 
 // --- Regression: name sanitising -------------------------------------------
 const h2 = new Client("h2");
@@ -327,7 +465,7 @@ h3.send({ type: "create_room", name: "Host3" });
 const created3 = await h3.waitFor("room_created");
 g3.send({ type: "join_room", room: created3.room, name: "Guest3" });
 await g3.waitFor("joined");
-h3.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 0] });
+h3.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
 g3.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 await h3.waitFor("arena_sync");
 h3.send({ type: "ready", value: true });
@@ -361,9 +499,13 @@ C.send({ type: "join_room", room: createdF.room, name: "C" });
 const joinedC = await C.waitFor("joined");
 D.send({ type: "join_room", room: createdF.room, name: "D" });
 const joinedD = await D.waitFor("joined");
-check("FFA join P2/P3/P4 with distinct spawns, roster 4",
+check("FFA join P2/P3/P4 opposite-first spawns, roster 4",
   joinedB.player_id === "P2" && joinedC.player_id === "P3" && joinedD.player_id === "P4" &&
   joinedD.players.length === 4 &&
+  JSON.stringify(joinedB.spawn_position) === JSON.stringify([0, 1.5, -6]) &&
+  JSON.stringify(joinedC.spawn_position) === JSON.stringify([6, 1.5, 0]) &&
+  JSON.stringify(joinedD.spawn_position) === JSON.stringify([-6, 1.5, 0]) &&
+  Math.abs(Math.abs(joinedB.spawn_yaw) - Math.PI) < 1e-9 &&
   new Set(joinedD.players.map((pl) => pl.spawn_position.join(","))).size === 4);
 
 B.send({ type: "select_weapon", weapon: "railgun" });
@@ -380,14 +522,14 @@ await D.waitFor("state", 4000, (m) =>
 check("D select sniper in lobby", true);
 
 A.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
-B.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [4.24, 1.5, 4.24] });
+B.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 await A.waitFor("arena_sync");
 for (const cl of [A, B, C, D]) cl.send({ type: "ready", value: true });
 const startF = await A.waitFor("match_start");
 check("FFA auto-start when all 4 ready (no start_match sent)", startF.round === 1);
 
-// Combat poses during countdown.
-A.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0, aim: [0, 0, -1] });
+// Combat poses during countdown: A/B at their opposite spawns.
+A.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0, aim: [0, 0, -1] });
 B.send({ type: "pose", pos: [0, 1.5, -6], yaw: Math.PI, aim: [0, 0, 1] });
 C.send({ type: "pose", pos: [6, 1.5, 0], yaw: 0, aim: [-1, 0, 0] });
 D.send({ type: "pose", pos: [3, 1.5, -6], yaw: 0, aim: [-1, 0, 0] });
@@ -396,7 +538,7 @@ check("FFA state: 4 players + 4 loot active",
   liveF.players.length === 4 && liveF.loot?.length === 4 &&
   liveF.loot.some((l) => l.id === "loot-1" && l.type === "medkit"));
 
-A.send({ type: "fire", origin: [0, 1.5, 0], direction: [0, 0, -1] });
+A.send({ type: "fire", origin: [0, 1.5, 6], direction: [0, 0, -1] });
 const hitF = await A.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P1");
 check("A pistol hits nearest opponent B 100 -> 82, killed false",
   hitF.target_id === "P2" && hitF.damage === 18 && hitF.killed === false && hitF.target_health === 82);
@@ -441,19 +583,25 @@ const weaponLoot = await A.waitFor("pickup_result");
 check("A weapon_smg loot -> smg ammo 30",
   weaponLoot.ok === true && weaponLoot.effect === "weapon_smg" &&
   weaponLoot.weapon === "smg" && weaponLoot.ammo === 30);
-A.send({ type: "pose", pos: [0, 1.5, 0], yaw: 0, aim: [0, 0, -1] });
+A.send({ type: "pose", pos: [0, 1.5, 6], yaw: 0, aim: [0, 0, -1] });
 
 // SMG cooldown 150ms: B hits A twice with a short wait, ammo 30 -> 28.
+// Spawn-to-spawn is 12 m, past the SMG falloff start (8 m): factor
+// 1 - 0.4*(12-8)/12 = 0.867, so each body hit deals round(10*0.867)=9.
 B.send({ type: "fire", origin: [0, 1.5, -6], direction: [0, 0, 1] });
 const smgHit = await B.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P2");
-check("B smg body hit A 100 -> 90 damage 10", smgHit.damage === 10 && smgHit.target_health === 90);
+check("B smg body hit A 100 -> 91 damage 9 (12m falloff), shooter_ammo 29",
+  smgHit.damage === 9 && smgHit.target_health === 91 && smgHit.shooter_ammo === 29);
 B.send({ type: "fire", origin: [0, 1.5, -6], direction: [0, 0, 1] });
 const smgCooldown = await B.waitFor("hit_rejected");
-check("smg immediate refire -> cooldown", smgCooldown.reason === "cooldown");
+check("smg immediate refire -> cooldown, shooter_ammo unchanged 29",
+  smgCooldown.reason === "cooldown" && smgCooldown.shooter === "P2" &&
+  smgCooldown.shooter_ammo === 29);
 await sleep(220);
 B.send({ type: "fire", origin: [0, 1.5, -6], direction: [0, 0, 1] });
 const smgHit2 = await B.waitFor("hit_confirmed", 8000, (m) => m.shooter === "P2");
-check("smg refire after 220ms hits A 90 -> 80", smgHit2.target_health === 80);
+check("smg refire after 220ms hits A 91 -> 82, shooter_ammo 28",
+  smgHit2.target_health === 82 && smgHit2.shooter_ammo === 28);
 
 // Sniper headshot kill credit: D aims 0.3m above B centre from 3m.
 D.send({ type: "fire", origin: [3, 1.5, -6], direction: [-3, 0.3, 0] });
@@ -501,7 +649,7 @@ await d2.waitFor("joined");
 d3.send({ type: "join_room", room: createdDet.room, name: "D3" });
 await d3.waitFor("joined");
 d1.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
-d2.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [4.24, 1.5, 4.24] });
+d2.send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 await d1.waitFor("arena_sync");
 for (const cl of [d1, d2, d3]) cl.send({ type: "ready", value: true });
 await d1.waitFor("match_start");
@@ -591,7 +739,7 @@ check("9th player -> room_full", full.code === "room_full");
 ninth.close();
 
 host9.send({ type: "sync_arena", role: "host", yaw: 0, pos: [0, 1.5, 6] });
-joiners[0].send({ type: "sync_arena", role: "guest", yaw: 0, pos: [4.24, 1.5, 4.24] });
+joiners[0].send({ type: "sync_arena", role: "guest", yaw: 0, pos: [0, 1.5, -6] });
 await host9.waitFor("arena_sync");
 host9.send({ type: "start_match" }); // nobody ready: host force-start
 const forced = await host9.waitFor("match_start");
@@ -610,6 +758,7 @@ check("VS create_room -> mode vs, team A, money 0 in lobby, VS spawn + config",
   createdVs.players[0].team === "A" && createdVs.players[0].money === 0 &&
   createdVs.players[0].armor === 0 && createdVs.players[0].medkits === 0 &&
   JSON.stringify(createdVs.spawn_position) === JSON.stringify([-6, 1.5, -4.5]) &&
+  Math.abs(createdVs.spawn_yaw + Math.PI / 2) < 1e-9 &&
   createdVs.config?.vs?.rounds_to_win === 4 &&
   createdVs.config?.vs?.round_duration_sec === 100 &&
   createdVs.config?.vs?.buy_ms === 15000 &&
@@ -629,7 +778,8 @@ for (const [cl, pid, team, spawn] of vsJoins) {
   const j = await cl.waitFor("joined");
   check(`VS join ${pid} auto-balance team ${team} spawn ${spawn}`,
     j.player_id === pid && j.mode === "vs" && j.team === team &&
-    JSON.stringify(j.spawn_position) === JSON.stringify(spawn));
+    JSON.stringify(j.spawn_position) === JSON.stringify(spawn) &&
+    Math.abs(j.spawn_yaw - (team === "A" ? -Math.PI / 2 : Math.PI / 2)) < 1e-9);
   const pj = await v1.waitFor("player_joined", 8000, (m) => m.player_id === pid);
   check(`player_joined ${pid} includes team ${team}`, pj.team === team);
 }

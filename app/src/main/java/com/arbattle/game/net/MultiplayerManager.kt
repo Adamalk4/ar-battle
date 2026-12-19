@@ -378,7 +378,11 @@ class MultiplayerManager(
                     val (localPos, yaw) = pose
                     val transform = _arenaTransform.value
                     // Broadcast in arena space so the server and the other client agree.
-                    client.send(Protocol.pose(transform.toArena(localPos), yaw, System.currentTimeMillis()))
+                    // Arena-frame yaw (matches web): local heading rotated by
+                    // the arena transform, so the server/other clients see
+                    // facing in the same frame as the broadcast position.
+                    val arenaYaw = ArenaTransform.yawDelta(yaw + transform.yaw, 0f)
+                    client.send(Protocol.pose(transform.toArena(localPos), arenaYaw, System.currentTimeMillis()))
                 }
                 delay(intervalMs)
             }
