@@ -116,6 +116,10 @@ function check(label, cond, extra = '') {
   const start = await A.next('match_start');
   check('match_start received', start.type === 'match_start' && start.round >= 1, `round=${start.round}`);
 
+  // Poses during countdown: Alice at origin, Bob 5 m in front.
+  A.send({ type: 'pose', pos: [0, 0, 0], yaw: 0, aim: [0, 0, -1], ts: Date.now() });
+  B.send({ type: 'pose', pos: [0, 0, -5], yaw: Math.PI, aim: [0, 0, 1], ts: Date.now() });
+
   // 7. Wait out the 3 s countdown so the match is live
   await sleep(3600);
 
@@ -124,8 +128,8 @@ function check(label, cond, extra = '') {
   const hit = await A.next('hit_confirmed', 5000);
   check('fire -> hit_confirmed', hit.type === 'hit_confirmed');
   check('hit target is P2', hit.target === 'P2');
-  check('damage applied > 0', hit.damage > 0, `damage=${hit.damage}`);
-  check('target health reduced', hit.target_health < 100, `health=${hit.target_health}`);
+  check('body damage 18, not headshot', hit.damage === 18 && hit.headshot === false, `damage=${hit.damage}`);
+  check('target health 100 -> 82', hit.target_health === 82, `health=${hit.target_health}`);
 
   // 9. Cooldown: fire again immediately -> rejected
   A.send({ type: 'fire', origin: [0, 0, 0], direction: [0, 0, -1], ts: Date.now() });
@@ -138,11 +142,18 @@ function check(label, cond, extra = '') {
   const miss = await A.next('hit_rejected', 5000);
   check('shot away from target rejected (miss)', miss.reason === 'miss', `reason=${miss.reason}`);
 
-  // 11. Authoritative state broadcast is flowing
-  const state = await A.next('state', 3000);
+  // 11. Authoritative state broadcast is flowing (skip lobby/countdown
+  // snapshots queued earlier; wait for a live one after the two shots).
+  let state = await A.next('state', 3000);
+  while (!(state.phase === 'playing' && state.players?.find((pl) => pl.id === 'P1')?.ammo === 10)) {
+    state = await A.next('state', 3000);
+  }
   check(
-    'state broadcast with 2 players',
-    state.type === 'state' && Array.isArray(state.players) && state.players.length === 2
+    'state broadcast with 2 players + ammo',
+    state.type === 'state' && Array.isArray(state.players) && state.players.length === 2 &&
+      state.players.find((pl) => pl.id === 'P1')?.ammo === 10 &&
+      state.players.every((pl) => pl.reloading === false),
+    `ammo=${state.players?.map((pl) => pl.ammo)}`
   );
 
   console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);

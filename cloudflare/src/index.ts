@@ -43,20 +43,104 @@ export interface Env {
 
 const CONFIG = {
   max_health: 100,
-  damage_per_hit: 12,
+  // Phase 1 real-FPS tuning. damage_per_hit is kept as the legacy alias of
+  // body_damage so older clients reading it get the body-shot value.
+  damage_per_hit: 18,
+  body_damage: 18,
+  headshot_damage: 36,
+  mag_size: 12,
+  reload_ms: 1600,
   fire_cooldown_ms: 450,
   match_duration_sec: 120,
   respawn_enabled: true,
   respawn_delay_ms: 2_500,
   weapon_range_m: 25.0,
-  player_marker_radius_m: 0.35,
+  player_marker_radius_m: 0.45,
   health_pickup_count: 3,
   pickup_heal_amount: 25,
   score_per_hit: 100,
   score_per_win: 500,
-  hit_angular_tolerance_rad: 0.03,
-  max_allowed_damage: 50,
+  hit_angular_tolerance_rad: 0.055,
+  // Safety clamp; must cover the sniper headshot (110).
+  max_allowed_damage: 110,
+  max_players: 8,
+  weapons: {
+    pistol: {
+      body_damage: 18, headshot_damage: 36, cooldown_ms: 450,
+      mag_size: 12, reload_ms: 1600, range_m: 25, falloff_start_m: 12,
+    },
+    smg: {
+      body_damage: 10, headshot_damage: 20, cooldown_ms: 150,
+      mag_size: 30, reload_ms: 2000, range_m: 20, falloff_start_m: 8,
+    },
+    sniper: {
+      body_damage: 55, headshot_damage: 110, cooldown_ms: 1500,
+      mag_size: 5, reload_ms: 2600, range_m: 40, falloff_start_m: 30,
+    },
+  },
+  loot: {
+    count: 4,
+    respawn_ms: 25_000,
+    pickup_range_m: 8,
+    pickup_angle_rad: 0.35,
+    medkit_heal: 40,
+  },
 } as const;
+
+type WeaponId = keyof typeof CONFIG.weapons;
+type WeaponStats = (typeof CONFIG.weapons)[WeaponId];
+const WEAPONS: Record<WeaponId, WeaponStats> = CONFIG.weapons;
+
+function isWeaponId(value: unknown): value is WeaponId {
+  return value === "pistol" || value === "smg" || value === "sniper";
+}
+
+type LootType = "medkit" | "ammo" | "weapon_smg" | "weapon_sniper";
+const LOOT_CYCLE: LootType[] = ["medkit", "ammo", "weapon_smg", "weapon_sniper"];
+
+interface LootItem {
+  id: string;
+  type: LootType;
+  position: Vec3;
+  active: boolean;
+  respawnAt: number | null;
+}
+
+/** Four loot points on the floor, 3 m from arena centre (cardinal). */
+function lootPoint(index: number): Vec3 {
+  const angle = (index * Math.PI) / 2;
+  return [3 * Math.sin(angle), 0.2, 3 * Math.cos(angle)];
+}
+
+function freshLoot(): LootItem[] {
+  return LOOT_CYCLE.map((type, i) => ({
+    id: `loot-${i + 1}`,
+    type,
+    position: lootPoint(i),
+    active: true,
+    respawnAt: null,
+  }));
+}
+
+function nextLootType(type: LootType): LootType {
+  return LOOT_CYCLE[(LOOT_CYCLE.indexOf(type) + 1) % LOOT_CYCLE.length];
+}
+
+/** Eight spawn points on a 6 m circle, y=1.5, facing the centre. */
+function spawnPoint(index: number): Vec3 {
+  const angle = (index * Math.PI) / 4;
+  return [6 * Math.sin(angle), 1.5, 6 * Math.cos(angle)];
+}
+
+function spawnYaw(index: number): number {
+  const [x, , z] = spawnPoint(index);
+  return Math.atan2(x, z);
+}
+
+/** Forward vector for a yaw (yaw 0 faces -Z, PI faces +Z). */
+function aimFromYaw(yaw: number): Vec3 {
+  return [-Math.sin(yaw), 0, -Math.cos(yaw)];
+}
 
 const COUNTDOWN_MS = 3_000;
 const TICK_MS = 100;
@@ -70,13 +154,25 @@ interface Player {
   name: string;
   ready: boolean;
   health: number;
+  /** Score is kills (+1 per kill). */
   score: number;
+  kills: number;
+  deaths: number;
+  weapon: WeaponId;
   position: Vec3;
   yaw: number;
+  aim: Vec3;
+  spawnIndex: number;
   down: boolean;
   connected: boolean;
+  /** Rounds left in the magazine (server-authoritative). */
+  ammo: number;
+  /** Epoch ms when the current reload completes; null when not reloading. */
+  reloadEndsAt: number | null;
   lastShotAt: number;
   respawnAt: number | null;
+  syncPos: Vec3 | null;
+  syncYaw: number | null;
   connId: string;
 }
 
@@ -88,14 +184,16 @@ interface RoomState {
   timeLeftMs: number;
   countdownEndsAt: number | null;
   matchEndsAt: number | null;
-  host: Player | null;
-  guest: Player | null;
+  /** Join order; players[0] is the host. Max CONFIG.max_players. */
+  players: Player[];
+  loot: LootItem[];
   hostYaw: number | null;
   hostPos: Vec3 | null;
   guestYaw: number | null;
   guestPos: Vec3 | null;
   arenaSynced: boolean;
   rematchVotes: Record<string, boolean>;
+  lastActivityAt: number;
 }
 
 interface Outbound {
@@ -117,65 +215,147 @@ function freshRoom(code: string): RoomState {
     timeLeftMs: CONFIG.match_duration_sec * 1000,
     countdownEndsAt: null,
     matchEndsAt: null,
-    host: null,
-    guest: null,
+    players: [],
+    loot: [],
     hostYaw: null,
     hostPos: null,
     guestYaw: null,
     guestPos: null,
     arenaSynced: false,
     rematchVotes: {},
+    lastActivityAt: Date.now(),
   };
 }
 
-function newPlayer(id: string, name: string, connId: string): Player {
+function isStaleRoom(room: RoomState): boolean {
+  return (
+    (room.phase === "lobby" || room.phase === "ended") &&
+    Date.now() - (room.lastActivityAt ?? Date.now()) > STALE_ROOM_MS
+  );
+}
+
+function newPlayer(
+  id: string,
+  name: string,
+  connId: string,
+  spawnIndex: number,
+): Player {
   return {
     id,
     name,
     ready: false,
     health: CONFIG.max_health,
     score: 0,
-    position: [0, 0, 0],
-    yaw: 0,
+    kills: 0,
+    deaths: 0,
+    weapon: "pistol",
+    position: spawnPoint(spawnIndex),
+    yaw: spawnYaw(spawnIndex),
+    aim: aimFromYaw(spawnYaw(spawnIndex)),
+    spawnIndex,
     down: false,
     connected: true,
+    ammo: WEAPONS.pistol.mag_size,
+    reloadEndsAt: null,
     lastShotAt: Date.now() - 60_000,
     respawnAt: null,
+    syncPos: null,
+    syncYaw: null,
     connId,
   };
 }
 
-function playerJson(p: Player): Record<string, unknown> {
+function playerJson(p: Player, index = -1): Record<string, unknown> {
+  const pos: Vec3 = [p.position[0], p.position[1], p.position[2]];
   return {
     id: p.id,
     name: p.name,
     health: p.health,
+    hp: p.health,
     score: p.score,
+    kills: p.kills ?? 0,
+    deaths: p.deaths ?? 0,
     ready: p.ready,
+    // players[0] is the host; clients need this to follow host migration.
+    is_host: index === 0,
     connected: p.connected,
-    pos: [p.position[0], p.position[1], p.position[2]],
+    pos,
+    position: pos,
     yaw: p.yaw,
+    aim: p.aim ?? aimFromYaw(p.yaw),
     down: p.down,
+    alive: !p.down && p.health > 0,
+    weapon: p.weapon ?? "pistol",
+    spawn_position: spawnPoint(p.spawnIndex ?? 0),
+    // ?? guards rooms persisted before Phase 1 (no ammo fields stored).
+    ammo: p.ammo ?? WEAPONS[p.weapon ?? "pistol"].mag_size,
+    reloading: p.reloadEndsAt != null && Date.now() < p.reloadEndsAt,
   };
 }
 
-function resetForRound(p: Player): void {
+/** Match-start reset: keeps the lobby-selected weapon. */
+function resetForMatch(p: Player): void {
   p.health = CONFIG.max_health;
   p.score = 0;
+  p.kills = 0;
+  p.deaths = 0;
   p.ready = false;
   p.down = false;
   p.respawnAt = null;
+  p.ammo = WEAPONS[p.weapon].mag_size;
+  p.reloadEndsAt = null;
+  p.position = spawnPoint(p.spawnIndex);
+  p.yaw = spawnYaw(p.spawnIndex);
+  p.aim = aimFromYaw(p.yaw);
 }
 
-function readVec3(value: unknown): Vec3 {
-  if (Array.isArray(value) && value.length >= 3) {
-    return [
-      typeof value[0] === "number" ? value[0] : 0,
-      typeof value[1] === "number" ? value[1] : 0,
-      typeof value[2] === "number" ? value[2] : 0,
-    ];
+/** Rematch reset back to lobby defaults (pistol, full mag). */
+function resetForRematch(p: Player): void {
+  p.weapon = "pistol";
+  resetForMatch(p);
+}
+
+const MAX_COORD_M = 100;
+const MAX_MESSAGE_BYTES = 16_384;
+const MAX_NAME_CHARS = 24;
+/** Rooms idle longer than this (lobby/ended) are treated as abandoned. */
+const STALE_ROOM_MS = 6 * 60 * 60 * 1000;
+
+function clampCoord(n: number): number {
+  return Math.min(MAX_COORD_M, Math.max(-MAX_COORD_M, n));
+}
+
+/**
+ * Parses a client [x,y,z]. Returns null for anything non-finite (NaN,
+ * Infinity, null, strings) so callers can ignore/reject the message instead
+ * of letting NaN into health/state. Finite extremes are clamped: arena
+ * space is metres around the origin, so 100 m is generous headroom.
+ */
+function readVec3(value: unknown): Vec3 | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const out: Vec3 = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const n = value[i];
+    if (typeof n !== "number" || !Number.isFinite(n)) return null;
+    out[i] = clampCoord(n);
   }
-  return [0, 0, 0];
+  return out;
+}
+
+/** Finite yaw wrapped to [-PI, PI]; non-finite becomes 0. */
+function readYaw(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.atan2(Math.sin(value), Math.cos(value));
+}
+
+/** Trims, strips control characters, caps length; empty becomes "Player". */
+function sanitizeName(value: unknown): string {
+  if (typeof value !== "string") return "Player";
+  const cleaned = [...value.replace(/[\u0000-\u001F\u007F]/g, "")]
+    .slice(0, MAX_NAME_CHARS)
+    .join("")
+    .trim();
+  return cleaned.length > 0 ? cleaned : "Player";
 }
 
 // ---------------------------------------------------------------------------
@@ -233,6 +413,45 @@ function rayHitsSphere(
   return hit !== null && hit <= maxRange;
 }
 
+/** Vertical offset (m) above target centre that counts as a headshot. */
+const HEADSHOT_OFFSET_M = 0.22;
+
+/**
+ * Headshot + damage for a shot already confirmed as a hit.
+ * Headshot: the ray's closest point to the target centre sits more than
+ * 0.22 m above it. Falloff: full damage to the weapon's falloff_start_m,
+ * then linear to 60% at its range_m. Mirrors backend/src/hit.rs exactly.
+ */
+function shotDamage(
+  origin: Vec3,
+  direction: Vec3,
+  targetPos: Vec3,
+  weapon: WeaponStats,
+): { headshot: boolean; damage: number } {
+  const aim = normalize(direction);
+  const toTarget = sub(targetPos, origin);
+  const distance = length(toTarget);
+  const t = dot(toTarget, aim);
+  const closestY = origin[1] + aim[1] * t;
+  const headshot = closestY - targetPos[1] > HEADSHOT_OFFSET_M;
+  const base = headshot ? weapon.headshot_damage : weapon.body_damage;
+  // Full damage to falloff_start_m, then linear to 60% at range_m.
+  const factor =
+    distance <= weapon.falloff_start_m
+      ? 1
+      : Math.max(
+          0.6,
+          1 -
+            (0.4 * (distance - weapon.falloff_start_m)) /
+              (weapon.range_m - weapon.falloff_start_m),
+        );
+  const damage = Math.min(
+    CONFIG.max_allowed_damage,
+    Math.max(1, Math.round(base * factor)),
+  );
+  return { headshot, damage };
+}
+
 // ---------------------------------------------------------------------------
 // Room — one Durable Object per room code. All game rules live here.
 // ---------------------------------------------------------------------------
@@ -241,16 +460,74 @@ export class Room extends DurableObject<Env> {
   private state: RoomState | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private countdownTimer: ReturnType<typeof setTimeout> | null = null;
+  private reloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** In-memory per-player message timestamps (1 s windows) for spam caps. */
+  private poseTimes = new Map<string, number[]>();
+  private pickupTimes = new Map<string, number[]>();
+  private msgTimes = new Map<string, number[]>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       this.state = (await ctx.storage.get<RoomState>("room")) ?? null;
+      if (this.state) this.normalizeLoadedState();
+      // Re-arm reload timers (reloadEndsAt is persisted, so a reload
+      // survives hibernation). Loot respawns are timestamps checked on
+      // tick, so they need no timer and cannot leak.
+      for (const p of this.players()) {
+        if (p.reloadEndsAt !== null) this.scheduleReloadTimer(p.id);
+      }
       // Recover a live match after eviction/hibernation.
       if (this.state?.phase === "countdown" || this.state?.phase === "playing") {
         this.scheduleMatch();
       }
     });
+  }
+
+  /** Migrates rooms persisted by older builds (host/guest, no weapon/loot). */
+  private normalizeLoadedState(): void {
+    const room = this.state!;
+    room.lastActivityAt ??= Date.now();
+    room.loot ??= [];
+    const legacy = room as unknown as {
+      host?: Player | null;
+      guest?: Player | null;
+    };
+    if (!Array.isArray(room.players)) {
+      room.players = [legacy.host, legacy.guest].filter(
+        (p): p is Player => p != null,
+      );
+    }
+    delete legacy.host;
+    delete legacy.guest;
+    room.players.forEach((p, i) => {
+      p.ammo ??= WEAPONS.pistol.mag_size;
+      p.reloadEndsAt ??= null;
+      p.weapon = isWeaponId(p.weapon) ? p.weapon : "pistol";
+      p.kills ??= 0;
+      p.deaths ??= 0;
+      p.spawnIndex ??= i;
+      p.aim ??= aimFromYaw(p.yaw ?? 0);
+      p.syncPos ??= null;
+      p.syncYaw ??= null;
+    });
+  }
+
+  /** Sliding-window cap: true when this message may proceed. */
+  private allowMessage(
+    bucket: Map<string, number[]>,
+    playerId: string,
+    limitPerSec: number,
+  ): boolean {
+    const now = Date.now();
+    const times = (bucket.get(playerId) ?? []).filter((t) => now - t < 1000);
+    if (times.length >= limitPerSec) {
+      bucket.set(playerId, times);
+      return false;
+    }
+    times.push(now);
+    bucket.set(playerId, times);
+    return true;
   }
 
   private async persist(): Promise<void> {
@@ -260,17 +537,11 @@ export class Room extends DurableObject<Env> {
   }
 
   private players(): Player[] {
-    if (!this.state) return [];
-    return [this.state.host, this.state.guest].filter(
-      (p): p is Player => p !== null,
-    );
+    return this.state?.players ?? [];
   }
 
   private slot(id: string): Player | null {
-    if (!this.state) return null;
-    if (this.state.host?.id === id) return this.state.host;
-    if (this.state.guest?.id === id) return this.state.guest;
-    return null;
+    return this.players().find((p) => p.id === id) ?? null;
   }
 
   private broadcast(message: Record<string, unknown>): Outbound[] {
@@ -282,22 +553,106 @@ export class Room extends DurableObject<Env> {
     return p ? [out(p.connId, message)] : [];
   }
 
+  private stateMessage(): Record<string, unknown> {
+    this.completeDueReloads();
+    return {
+      type: "state",
+      phase: this.state!.phase,
+      time_left_ms: this.state!.timeLeftMs,
+      players: this.players().map(playerJson),
+      loot: (this.state!.loot ?? [])
+        .filter((l) => l.active)
+        .map((l) => ({ id: l.id, type: l.type, position: l.position })),
+    };
+  }
+
+  /**
+   * Refill any magazine whose reload time has elapsed. Returns true when a
+   * reload completed, so callers can broadcast the fresh state. Checked on
+   * fire/reload/state so completion never depends on the tick alone.
+   */
+  private completeDueReloads(now = Date.now()): boolean {
+    let completed = false;
+    for (const p of this.players()) {
+      if (p.reloadEndsAt != null && now >= p.reloadEndsAt) {
+        p.reloadEndsAt = null;
+        p.ammo = WEAPONS[p.weapon].mag_size;
+        completed = true;
+      }
+    }
+    return completed;
+  }
+
+  /**
+   * Timer that broadcasts state the moment a reload completes, even outside
+   * the playing tick (reload is allowed any time in the room). The match
+   * alarm is left alone: it belongs to countdown/match end. If the object
+   * hibernates first, reloadEndsAt is persisted and the constructor re-arms
+   * this timer; fire/reload/state also complete due reloads on contact.
+   */
+  private scheduleReloadTimer(playerId: string): void {
+    const existing = this.reloadTimers.get(playerId);
+    if (existing !== undefined) clearTimeout(existing);
+    const p = this.slot(playerId);
+    if (!p || p.reloadEndsAt == null) return;
+    const wait = Math.max(0, p.reloadEndsAt - Date.now());
+    this.reloadTimers.set(
+      playerId,
+      setTimeout(() => {
+        this.reloadTimers.delete(playerId);
+        void this.onReloadTimer(playerId);
+      }, wait),
+    );
+  }
+
+  private async onReloadTimer(playerId: string): Promise<void> {
+    const p = this.slot(playerId);
+    if (!p || p.reloadEndsAt == null) return; // reset/respawn cancelled it
+    if (Date.now() < p.reloadEndsAt) {
+      this.scheduleReloadTimer(playerId); // a newer reload superseded this one
+      return;
+    }
+    if (this.completeDueReloads()) {
+      await this.persist();
+      await this.deliverMessages(this.broadcast(this.stateMessage()));
+    }
+  }
+
+  private clearAllTimers(): void {
+    this.stopTimers();
+    for (const t of this.reloadTimers.values()) clearTimeout(t);
+    this.reloadTimers.clear();
+    this.poseTimes.clear();
+    this.pickupTimes.clear();
+    this.msgTimes.clear();
+  }
+
   /** Claim this object as a fresh room. Returns null on code collision. */
   async claimRoom(
     code: string,
     connId: string,
     name: string,
   ): Promise<Outbound[] | null> {
-    if (this.state?.initialized) return null;
+    // Code collision with a live room: caller retries another code. A room
+    // abandoned in lobby/ended for hours is reclaimed instead of leaking
+    // its storage (and the code) forever.
+    if (this.state?.initialized && !isStaleRoom(this.state)) return null;
+    if (this.state?.initialized) {
+      this.clearAllTimers();
+      await this.ctx.storage.deleteAlarm();
+    }
     this.state = freshRoom(code);
-    this.state.host = newPlayer("P1", name, connId);
+    const host = newPlayer("P1", name, connId, 0);
+    this.state.players = [host];
     await this.persist();
     return [
       out(connId, {
           type: "room_created",
           room: code,
           player_id: "P1",
+          spawn_position: spawnPoint(0),
           config: CONFIG,
+          players: this.players().map(playerJson),
         }),
     ];
   }
@@ -306,10 +661,17 @@ export class Room extends DurableObject<Env> {
     code: string,
     connId: string,
     name: string,
-  ): Promise<{ ok: boolean; outbound: Outbound[] }> {
+  ): Promise<{ ok: boolean; errorCode?: string; playerId?: string; outbound: Outbound[] }> {
+    if (this.state?.initialized && isStaleRoom(this.state)) {
+      this.clearAllTimers();
+      this.state = null;
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+    }
     if (!this.state?.initialized) {
       return {
         ok: false,
+        errorCode: "room_not_found",
         outbound: [
           out(connId, {
               type: "error",
@@ -320,48 +682,73 @@ export class Room extends DurableObject<Env> {
       };
     }
     const room = this.state;
-    if (room.host && room.guest) {
+    // Joining a live match is refused (in_progress), even with free slots:
+    // spawns/loot/standings are fixed at match start. Lobby and ended
+    // (pre-rematch) rooms accept joiners up to the 8-player cap.
+    if (room.phase === "countdown" || room.phase === "playing") {
       return {
         ok: false,
+        errorCode: "in_progress",
         outbound: [
           out(connId, {
               type: "error",
-              code: "room_full",
-              message: "That room already has two players.",
+              code: "in_progress",
+              message: "That match is already in progress.",
             }),
         ],
       };
     }
-    // Mirrors the Rust server: the joiner always takes the guest slot.
-    room.guest = newPlayer("P2", name, connId);
+    if (room.players.length >= CONFIG.max_players) {
+      return {
+        ok: false,
+        errorCode: "room_full",
+        outbound: [
+          out(connId, {
+              type: "error",
+              code: "room_full",
+              message: "That room already has eight players.",
+            }),
+        ],
+      };
+    }
+    // Lowest free slot number determines id and spawn point.
+    const used = new Set(room.players.map((p) => p.spawnIndex));
+    let spawnIndex = 0;
+    while (used.has(spawnIndex)) spawnIndex++;
+    const playerId = `P${spawnIndex + 1}`;
+    const joiner = newPlayer(playerId, name, connId, spawnIndex);
+    const existing = [...room.players];
+    room.players.push(joiner);
+    room.lastActivityAt = Date.now();
     await this.persist();
     const outbound: Outbound[] = [
-      ...this.sendTo("P1", {
-        type: "player_joined",
-        player_id: "P2",
-        name,
-      }),
+      ...existing.map((p) =>
+        out(p.connId, { type: "player_joined", player_id: playerId, name }),
+      ),
       out(connId, {
           type: "joined",
           room: code,
-          player_id: "P2",
-          role: "guest",
+          player_id: playerId,
+          role: spawnIndex === 0 ? "host" : "guest",
+          spawn_position: spawnPoint(spawnIndex),
           config: CONFIG,
           players: this.players().map(playerJson),
         }),
+      ...this.broadcast(this.stateMessage()),
     ];
-    return { ok: true, outbound };
+    return { ok: true, playerId, outbound };
   }
 
   async leaveRoom(playerId: string): Promise<Outbound[]> {
     const room = this.state;
     if (!room?.initialized) return [];
-    if (room.host?.id === playerId) room.host = null;
-    else if (room.guest?.id === playerId) room.guest = null;
+    room.players = room.players.filter((p) => p.id !== playerId);
+    delete room.rematchVotes[playerId];
 
-    if (this.players().length === 0) {
-      this.stopTimers();
+    if (room.players.length === 0) {
+      this.clearAllTimers();
       this.state = null;
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return [];
     }
@@ -371,9 +758,16 @@ export class Room extends DurableObject<Env> {
       type: "player_left",
       player_id: playerId,
     });
-    if (wasLive) {
-      const winner = room.host ? "P1" : "P2";
-      outbound = outbound.concat(this.finishMatch(winner, "opponent_left"));
+    if (wasLive && room.players.length === 1) {
+      // FFA continues while at least two players remain; the last player
+      // standing wins when everyone else leaves.
+      outbound = outbound.concat(
+        this.finishMatch(room.players[0].id, "opponent_left"),
+      );
+    } else {
+      outbound = outbound.concat(this.broadcast(this.stateMessage()));
+      // A departure can leave everyone remaining ready.
+      outbound = outbound.concat(await this.maybeAutoStart());
     }
     await this.persist();
     return outbound;
@@ -386,11 +780,31 @@ export class Room extends DurableObject<Env> {
   ): Promise<Outbound[]> {
     const room = this.state;
     if (!room?.initialized) return [];
+    // Spam caps (excess dropped silently): pose ~30/s, pickup 5/s,
+    // everything else 20/s per player. Legit clients pose at 10-20 Hz and
+    // fire at most every weapon cooldown, so this only bites abusive
+    // clients. Note the inbound message already counted against quota;
+    // this bounds DO work and broadcast amplification per message.
+    if (msg.type === "pose") {
+      if (!this.allowMessage(this.poseTimes, playerId, 30)) return [];
+    } else if (msg.type === "pickup") {
+      if (!this.allowMessage(this.pickupTimes, playerId, 5)) {
+        return this.sendTo(playerId, {
+          type: "pickup_result",
+          ok: false,
+          loot_id: typeof msg.loot_id === "string" ? msg.loot_id : null,
+          reason: "rate_limited",
+        });
+      }
+    } else if (!this.allowMessage(this.msgTimes, playerId, 20)) {
+      return [];
+    }
+    room.lastActivityAt = Date.now();
     switch (msg.type) {
       case "ready":
         return this.handleReady(playerId, msg.value === true);
       case "sync_arena":
-        return this.handleSyncArena(msg);
+        return this.handleSyncArena(playerId, msg);
       case "start_match":
         return this.handleStartMatch(playerId);
       case "pose":
@@ -398,9 +812,12 @@ export class Room extends DurableObject<Env> {
         return [];
       case "fire":
         return this.handleFire(playerId, msg);
+      case "reload":
+        return this.handleReload(playerId);
+      case "select_weapon":
+        return this.handleSelectWeapon(playerId, msg);
       case "pickup":
-        // Pickups are not server-authoritative yet (same as Rust server).
-        return [];
+        return this.handlePickup(playerId, msg);
       case "rematch_request":
         return this.handleRematch(playerId);
       case "ping":
@@ -417,24 +834,36 @@ export class Room extends DurableObject<Env> {
     const slot = this.slot(playerId);
     if (slot) slot.ready = ready;
     await this.persist();
-    return this.broadcast({
+    let outbound = this.broadcast({
       type: "ready_state",
       player_id: playerId,
       ready,
-    });
+    }).concat(this.broadcast(this.stateMessage()));
+    outbound = outbound.concat(await this.maybeAutoStart());
+    return outbound;
   }
 
   private async handleSyncArena(
+    playerId: string,
     msg: Record<string, unknown>,
   ): Promise<Outbound[]> {
     const room = this.state!;
-    const role = typeof msg.role === "string" ? msg.role : "guest";
-    const yaw = typeof msg.yaw === "number" ? msg.yaw : 0;
     const pos = readVec3(msg.pos);
-    if (role === "host") {
+    if (pos === null) return []; // non-finite pose: ignore, keep last good
+    const yaw = readYaw(msg.yaw);
+    const slot = this.slot(playerId);
+    if (slot) {
+      slot.syncPos = pos;
+      slot.syncYaw = yaw;
+    }
+    // Legacy host/guest sync gate: host is the first player, guest the
+    // second. Later joiners sync for their own alignment but do not gate
+    // the start (their poses still arrive via pose/state).
+    const [host, guest] = room.players;
+    if (host && playerId === host.id) {
       room.hostYaw = yaw;
       room.hostPos = pos;
-    } else {
+    } else if (guest && playerId === guest.id) {
       room.guestYaw = yaw;
       room.guestPos = pos;
     }
@@ -443,35 +872,61 @@ export class Room extends DurableObject<Env> {
       room.hostYaw !== null &&
       room.hostPos !== null &&
       room.guestYaw !== null &&
-      room.guestPos !== null
+      room.guestPos !== null &&
+      !room.arenaSynced
     ) {
       room.arenaSynced = true;
       await this.persist();
-      return this.broadcast({
+      let outbound = this.broadcast({
         type: "arena_sync",
         host_yaw: room.hostYaw,
         host_pos: room.hostPos,
         guest_yaw: room.guestYaw,
         guest_pos: room.guestPos,
+        players: room.players
+          .filter((p) => p.syncPos !== null)
+          .map((p) => ({ id: p.id, pos: p.syncPos, yaw: p.syncYaw })),
       });
+      outbound = outbound.concat(await this.maybeAutoStart());
+      return outbound;
     }
     return [];
   }
 
+  /** Auto-start: lobby, at least 2 players, everyone ready, arena synced. */
+  private async maybeAutoStart(): Promise<Outbound[]> {
+    const room = this.state!;
+    if (
+      room.phase !== "lobby" ||
+      room.players.length < 2 ||
+      !room.arenaSynced ||
+      !room.players.every((p) => p.ready)
+    ) {
+      return [];
+    }
+    return this.startMatch();
+  }
+
   private async handleStartMatch(playerId: string): Promise<Outbound[]> {
     const room = this.state!;
-    if (!room.host || !room.guest) {
+    if (room.phase === "countdown" || room.phase === "playing") {
+      return []; // already starting/started (e.g. auto-start beat the tap)
+    }
+    if (room.players.length < 2) {
       return this.sendTo(playerId, {
         type: "error",
         code: "not_enough_players",
         message: "Two players are required to start.",
       });
     }
-    if (!room.host.ready || !room.guest.ready) {
-      return this.broadcast({
+    // The host may force-start with >=2 players even if not everyone is
+    // ready; anyone else must wait for the all-ready auto-start.
+    const isHost = room.players[0]?.id === playerId;
+    if (!isHost && !room.players.every((p) => p.ready)) {
+      return this.sendTo(playerId, {
         type: "error",
-        code: "not_ready",
-        message: "Both players must be ready.",
+        code: "not_host",
+        message: "Only the host can start before everyone is ready.",
       });
     }
     if (!room.arenaSynced) {
@@ -481,8 +936,13 @@ export class Room extends DurableObject<Env> {
         message: "Both players must sync the arena first.",
       });
     }
+    return this.startMatch();
+  }
 
-    for (const p of this.players()) resetForRound(p);
+  private async startMatch(): Promise<Outbound[]> {
+    const room = this.state!;
+    for (const p of room.players) resetForMatch(p);
+    room.loot = freshLoot();
     room.phase = "countdown";
     room.round += 1;
     room.timeLeftMs = CONFIG.match_duration_sec * 1000;
@@ -498,16 +958,73 @@ export class Room extends DurableObject<Env> {
       starts_in_ms: COUNTDOWN_MS,
       round: room.round,
       config: CONFIG,
-    });
+    }).concat(this.broadcast(this.stateMessage()));
   }
 
   private handlePose(playerId: string, msg: Record<string, unknown>): void {
     const slot = this.slot(playerId);
     if (!slot) return;
-    slot.position = readVec3(msg.pos);
-    slot.yaw = typeof msg.yaw === "number" ? msg.yaw : 0;
+    const pos = readVec3(msg.pos);
+    if (pos === null) return; // non-finite pose: ignore, keep last good
+    slot.position = pos;
+    slot.yaw = readYaw(msg.yaw);
+    const aim = readVec3(msg.aim ?? msg.direction);
+    slot.aim = aim !== null ? normalize(aim) : aimFromYaw(slot.yaw);
     // Not persisted: pose arrives ~10-20x/s and the match tick keeps this
     // object awake while playing.
+  }
+
+  private async handleSelectWeapon(
+    playerId: string,
+    msg: Record<string, unknown>,
+  ): Promise<Outbound[]> {
+    const room = this.state!;
+    if (!isWeaponId(msg.weapon)) {
+      return this.sendTo(playerId, {
+        type: "error",
+        code: "invalid_weapon",
+        message: "Unknown weapon.",
+      });
+    }
+    if (room.phase === "countdown" || room.phase === "playing") {
+      return this.sendTo(playerId, {
+        type: "error",
+        code: "weapon_locked",
+        message: "Weapons can only be changed in the lobby (or via loot).",
+      });
+    }
+    const slot = this.slot(playerId);
+    if (!slot) return [];
+    slot.weapon = msg.weapon;
+    slot.ammo = WEAPONS[msg.weapon].mag_size;
+    slot.reloadEndsAt = null;
+    await this.persist();
+    return this.broadcast(this.stateMessage());
+  }
+
+  /**
+   * Start a reload. Allowed any time the player is in the room (lobby too)
+   * when the magazine is not full and no reload is already running; other
+   * cases are a silent no-op. On start, an immediate `state` broadcast shows
+   * reloading:true; completion broadcasts `state` again with ammo refilled
+   * (see scheduleReloadTimer / completeDueReloads). Clients animate from
+   * those two state messages — there is no separate reload_state message.
+   * Duration/magazine come from the player's active weapon.
+   */
+  private async handleReload(playerId: string): Promise<Outbound[]> {
+    const p = this.slot(playerId);
+    if (!p) return [];
+    const weapon = WEAPONS[p.weapon];
+    const completed = this.completeDueReloads();
+    if (p.reloadEndsAt != null || (p.ammo ?? weapon.mag_size) >= weapon.mag_size) {
+      if (!completed) return [];
+      await this.persist();
+      return this.broadcast(this.stateMessage());
+    }
+    p.reloadEndsAt = Date.now() + weapon.reload_ms;
+    this.scheduleReloadTimer(playerId);
+    await this.persist();
+    return this.broadcast(this.stateMessage());
   }
 
   private async handleFire(
@@ -525,57 +1042,179 @@ export class Room extends DurableObject<Env> {
       return reject("shooter_down");
     }
 
+    // Non-finite origin/direction (NaN/Infinity/null) can never hit and
+    // must not reach the damage math. Rejected as a miss, spending no
+    // ammo and starting no cooldown.
+    const rawOrigin = readVec3(msg.origin);
+    const direction = readVec3(msg.direction);
+    if (rawOrigin === null || direction === null) return reject("miss");
+    // Anti-teleport clamp: a shot origin far from the shooter's last pose
+    // is pulled back to that pose instead of trusting the claim.
+    const origin =
+      length(sub(rawOrigin, shooter.position)) > 3
+        ? shooter.position
+        : rawOrigin;
+
+    // A reload that elapsed since the last tick completes before the shot
+    // is judged; the fresh state rides along ahead of the shot result.
     const now = Date.now();
-    if (now - shooter.lastShotAt < CONFIG.fire_cooldown_ms) {
-      return reject("cooldown");
+    const prefix = this.completeDueReloads(now)
+      ? this.broadcast(this.stateMessage())
+      : [];
+
+    const weapon = WEAPONS[shooter.weapon];
+    // Magazine state outranks cooldown: an empty/reloading gun reports why
+    // it cannot fire even inside the cooldown window.
+    if (shooter.reloadEndsAt != null) {
+      await this.persist();
+      return prefix.concat(reject("reloading"));
+    }
+    shooter.ammo ??= weapon.mag_size;
+    if (shooter.ammo <= 0) {
+      await this.persist();
+      return prefix.concat(reject("empty"));
+    }
+
+    if (now - shooter.lastShotAt < weapon.cooldown_ms) {
+      await this.persist();
+      return prefix.concat(reject("cooldown"));
     }
     shooter.lastShotAt = now;
 
-    const opponent =
-      room.host?.id === shooterId ? room.guest : room.host;
-    if (!opponent) {
+    const opponents = room.players.filter((p) => p.id !== shooterId);
+    if (opponents.length === 0) {
       await this.persist();
-      return reject("no_opponent");
+      return prefix.concat(reject("no_opponent"));
     }
-    if (opponent.down) {
+    const aliveOpponents = opponents.filter((p) => !p.down && p.health > 0);
+    if (aliveOpponents.length === 0) {
       await this.persist();
-      return reject("target_down");
+      return prefix.concat(reject("target_down"));
     }
 
-    const hit = rayHitsSphere(
-      readVec3(msg.origin),
-      readVec3(msg.direction),
-      opponent.position,
-      CONFIG.player_marker_radius_m,
-      CONFIG.weapon_range_m,
-      CONFIG.hit_angular_tolerance_rad,
+    // Accepted shot: hit or miss, one round is spent.
+    shooter.ammo -= 1;
+
+    // FFA target: nearest living opponent inside tolerance+radius.
+    let target: Player | null = null;
+    let targetDistance = Infinity;
+    for (const opponent of aliveOpponents) {
+      const hit = rayHitsSphere(
+        origin,
+        direction,
+        opponent.position,
+        CONFIG.player_marker_radius_m,
+        weapon.range_m,
+        CONFIG.hit_angular_tolerance_rad,
+      );
+      if (!hit) continue;
+      const distance = length(sub(opponent.position, origin));
+      if (distance < targetDistance) {
+        target = opponent;
+        targetDistance = distance;
+      }
+    }
+    if (target === null) {
+      await this.persist();
+      return prefix.concat(reject("miss"));
+    }
+
+    const { headshot, damage } = shotDamage(origin, direction, target.position, weapon);
+    target.health = Math.max(0, target.health - damage);
+    const killed = target.health <= 0;
+    if (killed) {
+      shooter.kills += 1;
+      shooter.score = shooter.kills;
+      target.deaths += 1;
+      target.down = true;
+      target.respawnAt = now + CONFIG.respawn_delay_ms;
+    }
+
+    const outbound = prefix.concat(
+      this.broadcast({
+        type: "hit_confirmed",
+        shooter: shooterId,
+        target: target.id,
+        target_id: target.id,
+        damage,
+        headshot,
+        killed,
+        target_health: target.health,
+      }),
     );
-    if (!hit) {
-      await this.persist();
-      return reject("miss");
-    }
-
-    const damage = Math.min(CONFIG.damage_per_hit, CONFIG.max_allowed_damage);
-    shooter.score += CONFIG.score_per_hit;
-    opponent.health = Math.max(0, opponent.health - damage);
-    const targetKilled = opponent.health <= 0;
-    if (targetKilled && CONFIG.respawn_enabled) {
-      opponent.down = true;
-      opponent.respawnAt = now + CONFIG.respawn_delay_ms;
-    }
-
-    let outbound = this.broadcast({
-      type: "hit_confirmed",
-      shooter: shooterId,
-      target: opponent.id,
-      damage,
-      target_health: opponent.health,
-    });
-    if (targetKilled && !CONFIG.respawn_enabled) {
-      outbound = outbound.concat(this.finishMatch(shooterId, "health_zero"));
-    }
     await this.persist();
     return outbound;
+  }
+
+  private async handlePickup(
+    playerId: string,
+    msg: Record<string, unknown>,
+  ): Promise<Outbound[]> {
+    const room = this.state!;
+    const lootId = typeof msg.loot_id === "string" ? msg.loot_id : null;
+    const fail = (reason: string): Outbound[] =>
+      this.sendTo(playerId, {
+        type: "pickup_result",
+        ok: false,
+        loot_id: lootId,
+        reason,
+      });
+
+    if (room.phase !== "playing") return fail("match_not_live");
+    const player = this.slot(playerId);
+    if (!player || player.down || player.health <= 0) return fail("player_down");
+    const loot = (room.loot ?? []).find((l) => l.id === lootId && l.active);
+    if (!loot) return fail("loot_not_found");
+
+    const dx = loot.position[0] - player.position[0];
+    const dz = loot.position[2] - player.position[2];
+    if (Math.hypot(dx, dz) > CONFIG.loot.pickup_range_m) return fail("too_far");
+
+    // Aim check is deliberately loose (0.35 rad): the player points the
+    // phone down at the loot. Aim comes from the last pose.
+    const toLoot = sub(loot.position, player.position);
+    const toLootLen = length(toLoot);
+    if (toLootLen > 0.01) {
+      const cosAngle = Math.min(
+        1,
+        Math.max(-1, dot(normalize(player.aim), normalize(toLoot))),
+      );
+      if (Math.acos(cosAngle) > CONFIG.loot.pickup_angle_rad) {
+        return fail("not_aiming");
+      }
+    }
+
+    if (loot.type === "medkit" && player.health >= CONFIG.max_health) {
+      return fail("full_hp"); // loot stays for someone who needs it
+    }
+
+    const effect = loot.type;
+    if (effect === "medkit") {
+      player.health = Math.min(
+        CONFIG.max_health,
+        player.health + CONFIG.loot.medkit_heal,
+      );
+    } else if (effect === "ammo") {
+      player.ammo = WEAPONS[player.weapon].mag_size;
+      player.reloadEndsAt = null;
+    } else {
+      player.weapon = effect === "weapon_smg" ? "smg" : "sniper";
+      player.ammo = WEAPONS[player.weapon].mag_size;
+      player.reloadEndsAt = null;
+    }
+    loot.active = false;
+    loot.respawnAt = Date.now() + CONFIG.loot.respawn_ms;
+    loot.type = nextLootType(loot.type);
+    await this.persist();
+    return this.sendTo(playerId, {
+      type: "pickup_result",
+      ok: true,
+      loot_id: loot.id,
+      effect,
+      hp: player.health,
+      weapon: player.weapon,
+      ammo: player.ammo,
+    }).concat(this.broadcast(this.stateMessage()));
   }
 
   private async handleRematch(playerId: string): Promise<Outbound[]> {
@@ -585,13 +1224,13 @@ export class Room extends DurableObject<Env> {
       type: "rematch_state",
       votes: { ...room.rematchVotes },
     });
-    const count = this.players().length;
+    const count = room.players.length;
     const allVoted =
       count >= 2 &&
-      Object.keys(room.rematchVotes).length >= count &&
-      Object.values(room.rematchVotes).every((v) => v);
+      room.players.every((p) => room.rematchVotes[p.id] === true);
     if (allVoted) {
       this.stopTimers();
+      void this.ctx.storage.deleteAlarm();
       room.phase = "lobby";
       room.rematchVotes = {};
       room.arenaSynced = false;
@@ -601,10 +1240,12 @@ export class Room extends DurableObject<Env> {
       room.guestPos = null;
       room.countdownEndsAt = null;
       room.matchEndsAt = null;
-      for (const p of this.players()) resetForRound(p);
-      outbound = outbound.concat(
-        this.broadcast({ type: "rematch_state", votes: {}, reset: true }),
-      );
+      room.loot = [];
+      room.timeLeftMs = CONFIG.match_duration_sec * 1000;
+      for (const p of room.players) resetForRematch(p);
+      outbound = outbound
+        .concat(this.broadcast({ type: "rematch_state", votes: {}, reset: true }))
+        .concat(this.broadcast(this.stateMessage()));
     }
     await this.persist();
     return outbound;
@@ -646,6 +1287,7 @@ export class Room extends DurableObject<Env> {
     }
     await this.persist();
     this.startTick();
+    await this.deliverMessages(this.broadcast(this.stateMessage()));
   }
 
   private startTick(): void {
@@ -655,6 +1297,27 @@ export class Room extends DurableObject<Env> {
     }, TICK_MS);
   }
 
+  /** Spawn point farthest from living opponents (tie: lowest index). */
+  private respawnSpawnIndex(player: Player): number {
+    const living = this.players().filter(
+      (p) => p.id !== player.id && !p.down && p.health > 0,
+    );
+    if (living.length === 0) return player.spawnIndex;
+    let best = player.spawnIndex;
+    let bestScore = -Infinity;
+    for (let i = 0; i < CONFIG.max_players; i++) {
+      const point = spawnPoint(i);
+      const nearest = Math.min(
+        ...living.map((p) => length(sub(point, p.position))),
+      );
+      if (nearest > bestScore) {
+        bestScore = nearest;
+        best = i;
+      }
+    }
+    return best;
+  }
+
   private async tick(): Promise<void> {
     const room = this.state;
     if (!room || room.phase !== "playing") {
@@ -662,15 +1325,29 @@ export class Room extends DurableObject<Env> {
       return;
     }
     const now = Date.now();
-    let changed = false;
-    for (const p of this.players()) {
+    let changed = this.completeDueReloads(now);
+    for (const p of room.players) {
       if (p.down && p.respawnAt !== null && now >= p.respawnAt) {
         p.health = CONFIG.max_health;
         p.down = false;
         p.respawnAt = null;
+        p.ammo = WEAPONS[p.weapon].mag_size;
+        p.reloadEndsAt = null;
+        p.spawnIndex = this.respawnSpawnIndex(p);
+        p.position = spawnPoint(p.spawnIndex);
+        p.yaw = spawnYaw(p.spawnIndex);
+        p.aim = aimFromYaw(p.yaw);
         changed = true;
       }
     }
+    for (const loot of room.loot ?? []) {
+      if (!loot.active && loot.respawnAt !== null && now >= loot.respawnAt) {
+        loot.active = true;
+        loot.respawnAt = null;
+        changed = true;
+      }
+    }
+    // Time left always derives from the match-end timestamp (no drift).
     room.timeLeftMs =
       room.matchEndsAt !== null ? room.matchEndsAt - now : room.timeLeftMs - TICK_MS;
     if (room.timeLeftMs <= 0) {
@@ -680,13 +1357,7 @@ export class Room extends DurableObject<Env> {
       return;
     }
     if (changed) await this.persist();
-    await this.deliverMessages(
-      this.broadcast({
-        type: "state",
-        time_left_ms: room.timeLeftMs,
-        players: this.players().map(playerJson),
-      }),
-    );
+    await this.deliverMessages(this.broadcast(this.stateMessage()));
   }
 
   /** Recovery path if the object was evicted during countdown/match. */
@@ -719,32 +1390,43 @@ export class Room extends DurableObject<Env> {
   ): Outbound[] {
     const room = this.state!;
     this.stopTimers();
+    // Match-end alarm no longer needed; reload timers (<=2.6 s) are left
+    // to finish so a reload completing after match end still broadcasts.
+    void this.ctx.storage.deleteAlarm();
     room.phase = "ended";
     room.countdownEndsAt = null;
     room.matchEndsAt = null;
 
-    let resolved = winnerId;
-    if (resolved === null && room.host && room.guest) {
-      if (room.host.health !== room.guest.health) {
-        resolved = room.host.health > room.guest.health ? "P1" : "P2";
-      } else if (room.host.score !== room.guest.score) {
-        resolved = room.host.score > room.guest.score ? "P1" : "P2";
-      }
-    }
-    if (resolved !== null) {
-      const winner = this.slot(resolved);
-      if (winner) winner.score += CONFIG.score_per_win;
-    }
+    // Winner: most kills; tie -> fewer deaths; tie -> earlier join order
+    // (players array order, host first). An explicit winner (last player
+    // standing) overrides standings.
+    const standings = room.players
+      .map((p, order) => ({ p, order }))
+      .sort(
+        (a, b) =>
+          b.p.kills - a.p.kills ||
+          a.p.deaths - b.p.deaths ||
+          a.order - b.order,
+      )
+      .map(({ p }) => ({
+        id: p.id,
+        score: p.score,
+        kills: p.kills,
+        deaths: p.deaths,
+      }));
+    const resolved = winnerId ?? standings[0]?.id ?? null;
     const scores: Record<string, number> = {};
-    for (const p of this.players()) scores[p.id] = p.score;
+    for (const p of room.players) scores[p.id] = p.score;
     return this.broadcast({
       type: "match_end",
       winner_id: resolved,
       reason,
       scores,
-    });
+      standings,
+    }).concat(this.broadcast(this.stateMessage()));
   }
 }
+
 
 // ---------------------------------------------------------------------------
 // Hub — owns every socket (hibernatable), routes messages to Room objects.
@@ -754,6 +1436,9 @@ interface Attachment {
   connId: string;
   roomCode: string | null;
   playerId: string | null;
+  /** Failed join_room attempts in the current window (code guessing cap). */
+  joinFailCount: number;
+  joinFailWindowStart: number;
 }
 
 export class Hub extends DurableObject<Env> {
@@ -767,6 +1452,8 @@ export class Hub extends DurableObject<Env> {
       connId: crypto.randomUUID(),
       roomCode: null,
       playerId: null,
+      joinFailCount: 0,
+      joinFailWindowStart: 0,
     };
     server.serializeAttachment(attachment);
     this.ctx.acceptWebSocket(server);
@@ -801,17 +1488,54 @@ export class Hub extends DurableObject<Env> {
     raw: string | ArrayBuffer,
   ): Promise<void> {
     if (typeof raw !== "string") return; // binary frames are not protocol
+    const att = ws.deserializeAttachment() as Attachment;
+    // Attachments written before the join rate limit lack the counters.
+    att.joinFailCount ??= 0;
+    att.joinFailWindowStart ??= 0;
+
+    if (raw.length > MAX_MESSAGE_BYTES) {
+      await this.deliverMessages([
+        out(att.connId, {
+            type: "error",
+            code: "message_too_large",
+            message: "Message exceeds the 16 KB limit.",
+          }),
+      ]);
+      return;
+    }
     let msg: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return;
+      if (typeof parsed !== "object" || parsed === null) throw new Error("not an object");
       msg = parsed as Record<string, unknown>;
     } catch {
-      return; // malformed frame: ignore, same as Rust server
+      await this.deliverMessages([
+        out(att.connId, {
+            type: "error",
+            code: "bad_message",
+            message: "Malformed JSON message.",
+          }),
+      ]);
+      return;
     }
 
-    const att = ws.deserializeAttachment() as Attachment;
-    const name = typeof msg.name === "string" ? msg.name : "Player";
+    const name = sanitizeName(msg.name);
+
+    if (
+      (msg.type === "create_room" || msg.type === "join_room") &&
+      att.roomCode !== null
+    ) {
+      // One socket, one room: a second create/join would orphan the first
+      // room's slot (leaked room, stranded opponent).
+      await this.deliverMessages([
+        out(att.connId, {
+            type: "error",
+            code: "already_in_room",
+            message: "Leave the current room before creating or joining another.",
+          }),
+      ]);
+      return;
+    }
 
     if (msg.type === "create_room") {
       for (let attempt = 0; attempt < 50; attempt++) {
@@ -836,6 +1560,25 @@ export class Hub extends DurableObject<Env> {
     }
 
     if (msg.type === "join_room") {
+      // Code-guessing cap: 10 failed joins per minute per socket, then
+      // joins are refused until the window rolls over. Successful joins
+      // reset the counter, so legitimate players are not locked out.
+      const now = Date.now();
+      if (now - att.joinFailWindowStart > 60_000) {
+        att.joinFailCount = 0;
+        att.joinFailWindowStart = now;
+      }
+      if (att.joinFailCount >= 10) {
+        ws.serializeAttachment(att);
+        await this.deliverMessages([
+          out(att.connId, {
+              type: "error",
+              code: "rate_limited",
+              message: "Too many failed join attempts; wait a minute and retry.",
+            }),
+        ]);
+        return;
+      }
       const code =
         typeof msg.room === "string" ? msg.room.trim().toUpperCase() : "";
       if (code.length === 0) {
@@ -851,7 +1594,11 @@ export class Hub extends DurableObject<Env> {
       const result = await this.roomStub(code).joinRoom(code, att.connId, name);
       if (result.ok) {
         att.roomCode = code;
-        att.playerId = "P2";
+        att.playerId = result.playerId ?? "P2";
+        att.joinFailCount = 0;
+        ws.serializeAttachment(att);
+      } else if (result.errorCode === "room_not_found") {
+        att.joinFailCount += 1;
         ws.serializeAttachment(att);
       }
       await this.deliverMessages(result.outbound);
@@ -861,6 +1608,9 @@ export class Hub extends DurableObject<Env> {
     if (msg.type === "leave") {
       if (att.roomCode && att.playerId) {
         const outbound = await this.roomStub(att.roomCode).leaveRoom(att.playerId);
+        att.roomCode = null;
+        att.playerId = null;
+        ws.serializeAttachment(att);
         await this.deliverMessages(outbound);
       }
       return;

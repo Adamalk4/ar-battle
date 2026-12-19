@@ -30,7 +30,7 @@ Health: `curl http://localhost:9001/health` → `ok`
 ## Test
 
 ```bash
-cargo test                       # 7 hit-detection unit tests
+cargo test                       # 23 unit tests (hit, weapons, loot, spawns, winner, ammo/reload)
 
 # end-to-end (needs a running server)
 ARBATTLE_PORT=9011 ./target/release/ar-battle-server &

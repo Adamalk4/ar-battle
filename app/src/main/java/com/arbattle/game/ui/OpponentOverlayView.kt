@@ -1,0 +1,164 @@
+package com.arbattle.game.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.View
+import com.arbattle.game.render.SceneProjection
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Canvas overlay for everything the GL layer cannot label: opponent markers
+ * with name + HP bar, loot markers with label + distance, and edge arrows
+ * pointing at off-screen opponents (nearest one emphasised).
+ *
+ * This is also the opponent renderer in camera-only mode, where the GL
+ * surface is gone. Projection math lives in GameManager; this view only
+ * draws the latest [SceneProjection] snapshot. Paints/rect are reused.
+ */
+class OpponentOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+        setShadowLayer(4f, 0f, 2f, Color.BLACK)
+    }
+    private val rect = RectF()
+    private val arrowPath = android.graphics.Path()
+
+    @Volatile
+    private var projection = SceneProjection()
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setProjection(next: SceneProjection) {
+        projection = next
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width == 0 || height == 0) return
+        val density = resources.displayMetrics.density
+        val data = projection
+
+        // Loot markers (under opponent markers).
+        for (loot in data.loot) {
+            if (!loot.onScreen) continue
+            val color = when (loot.type) {
+                "medkit" -> Color.rgb(46, 204, 113)
+                "ammo" -> Color.rgb(255, 214, 64)
+                else -> Color.rgb(0, 229, 255)
+            }
+            val r = (if (loot.aimed) 17f else 13f) * density
+            fill.color = Color.argb(200, 10, 14, 20)
+            canvas.drawCircle(loot.screenX, loot.screenY, r, fill)
+            stroke.color = color
+            stroke.strokeWidth = (if (loot.aimed) 3.5f else 2.5f) * density
+            canvas.drawCircle(loot.screenX, loot.screenY, r, stroke)
+            text.color = color
+            text.textSize = 13f * density
+            canvas.drawText(
+                when (loot.type) {
+                    "medkit" -> "+"
+                    "ammo" -> "≡"
+                    else -> "⌖"
+                },
+                loot.screenX, loot.screenY + 4.5f * density, text
+            )
+            text.color = Color.WHITE
+            text.textSize = 11f * density
+            canvas.drawText(
+                "${loot.label} ${"%.0f".format(loot.distanceM)}m",
+                loot.screenX, loot.screenY + r + 14f * density, text
+            )
+        }
+
+        // Opponents: marker ring + name + HP bar when on screen.
+        var nearestOffScreen: com.arbattle.game.render.ProjectedOpponent? = null
+        for (opp in data.opponents) {
+            if (!opp.onScreen) {
+                if (nearestOffScreen == null || opp.distanceM < nearestOffScreen.distanceM) {
+                    nearestOffScreen = opp
+                }
+                continue
+            }
+            val r = 20f * density
+            stroke.color = Color.rgb(255, 59, 48)
+            stroke.strokeWidth = 3f * density
+            canvas.drawCircle(opp.screenX, opp.screenY, r, stroke)
+            fill.color = Color.argb(120, 255, 59, 48)
+            canvas.drawCircle(opp.screenX, opp.screenY, 4f * density, fill)
+            text.color = Color.WHITE
+            text.textSize = 12f * density
+            canvas.drawText(
+                "${opp.name} ${"%.0f".format(opp.distanceM)}m",
+                opp.screenX, opp.screenY - r - 16f * density, text
+            )
+            // HP bar.
+            val barW = 52f * density
+            val barH = 6f * density
+            val left = opp.screenX - barW / 2f
+            val top = opp.screenY - r - 12f * density
+            fill.color = Color.argb(190, 0, 0, 0)
+            rect.set(left, top, left + barW, top + barH)
+            canvas.drawRoundRect(rect, 3f * density, 3f * density, fill)
+            fill.color = when {
+                opp.healthRatio > 0.5f -> Color.rgb(46, 204, 113)
+                opp.healthRatio > 0.25f -> Color.rgb(255, 176, 32)
+                else -> Color.rgb(255, 59, 48)
+            }
+            rect.set(left, top, left + barW * opp.healthRatio.coerceIn(0f, 1f), top + barH)
+            canvas.drawRoundRect(rect, 3f * density, 3f * density, fill)
+        }
+
+        // Edge arrows for off-screen opponents; nearest is big/red, rest small.
+        for (opp in data.opponents) {
+            if (opp.onScreen) continue
+            val nearest = opp === nearestOffScreen
+            drawEdgeArrow(canvas, opp.bearingRad, nearest, density)
+        }
+    }
+
+    private fun drawEdgeArrow(canvas: Canvas, bearingRad: Float, nearest: Boolean, density: Float) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val radiusX = width / 2f - 44f * density
+        val radiusY = height / 2f - 44f * density
+        // bearing: 0 ahead (top), positive = opponent to the left.
+        val x = cx - sin(bearingRad) * radiusX
+        val y = cy - cos(bearingRad) * radiusY
+        val size = (if (nearest) 20f else 12f) * density
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.rotate(-Math.toDegrees(bearingRad.toDouble()).toFloat())
+        fill.color = if (nearest) Color.rgb(255, 59, 48) else Color.argb(190, 255, 120, 110)
+        arrowPath.reset()
+        val path = arrowPath.apply {
+            moveTo(0f, -size)
+            lineTo(size * 0.75f, size * 0.8f)
+            lineTo(0f, size * 0.35f)
+            lineTo(-size * 0.75f, size * 0.8f)
+            close()
+        }
+        canvas.drawPath(path, fill)
+        canvas.restore()
+    }
+}

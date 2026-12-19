@@ -38,8 +38,21 @@ data class PlayerState(
     var isDown: Boolean = false,
 
     /** Health this player starts each round with. */
-    var maxHealth: Int = 100
+    var maxHealth: Int = 100,
+
+    /** Rounds left in the magazine (server-authoritative; predicted locally). */
+    var ammo: Int = 12,
+
+    /** True while a reload is in progress; firing is blocked. */
+    var isReloading: Boolean = false,
+
+    /** Equipped weapon id: "pistol" / "smg" / "sniper". */
+    var weapon: String = "pistol",
+
+    /** Room host (may press Start). */
+    var isHost: Boolean = false
 ) {
+    val weaponSpec: WeaponSpec get() = WeaponSpec.fromId(weapon)
     val healthRatio: Float
         get() = if (maxHealth <= 0) 0f else health.coerceIn(0, maxHealth) / maxHealth.toFloat()
 
@@ -59,6 +72,8 @@ data class PlayerState(
         score = 0
         isDown = false
         isReady = false
+        ammo = weaponSpec.magSize
+        isReloading = false
     }
 
     companion object {
@@ -70,7 +85,8 @@ data class PlayerState(
             id = id,
             displayName = displayName,
             health = config.maxHealth,
-            maxHealth = config.maxHealth
+            maxHealth = config.maxHealth,
+            ammo = config.magSize
         )
     }
 }

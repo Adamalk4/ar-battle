@@ -27,6 +27,8 @@ object Protocol {
     const val TYPE_START_MATCH = "start_match"
     const val TYPE_POSE = "pose"
     const val TYPE_FIRE = "fire"
+    const val TYPE_RELOAD = "reload"
+    const val TYPE_SELECT_WEAPON = "select_weapon"
     const val TYPE_PICKUP = "pickup"
     const val TYPE_REMATCH = "rematch_request"
     const val TYPE_LEAVE = "leave"
@@ -48,6 +50,7 @@ object Protocol {
     const val TYPE_REMATCH_STATE = "rematch_state"
     const val TYPE_ERROR = "error"
     const val TYPE_PONG = "pong"
+    const val TYPE_PICKUP_RESULT = "pickup_result"
 
     // ---------------------------------------------------------------- builders
 
@@ -95,8 +98,17 @@ object Protocol {
             .put("direction", vectorJson(direction))
             .put("ts", timestampMs)
 
+    /** Reload intent. The server owns the 1600 ms timer and refills the magazine. */
+    fun reload(): JSONObject = JSONObject().put("type", TYPE_RELOAD)
+
     fun pickup(pickupId: String): JSONObject =
-        JSONObject().put("type", TYPE_PICKUP).put("id", pickupId)
+        JSONObject().put("type", TYPE_PICKUP)
+            .put("loot_id", pickupId)
+            .put("id", pickupId) // legacy field for the old server
+
+    /** Loadout choice from the lobby: "pistol" / "smg" / "sniper". */
+    fun selectWeapon(weapon: String): JSONObject =
+        JSONObject().put("type", TYPE_SELECT_WEAPON).put("weapon", weapon)
 
     fun rematch(): JSONObject = JSONObject().put("type", TYPE_REMATCH)
 
@@ -114,7 +126,9 @@ object Protocol {
         data class RoomCreated(
             val room: String,
             val playerId: String,
-            val config: GameConfig
+            val config: GameConfig,
+            /** Arena spawn for this player; null on old servers. */
+            val spawnPosition: Vector3? = null
         ) : ServerMessage() {
             override val type = TYPE_ROOM_CREATED
         }
@@ -124,7 +138,8 @@ object Protocol {
             val playerId: String,
             val role: String,
             val config: GameConfig,
-            val players: List<RemotePlayer>
+            val players: List<RemotePlayer>,
+            val spawnPosition: Vector3? = null
         ) : ServerMessage() {
             override val type = TYPE_JOINED
         }
@@ -160,7 +175,8 @@ object Protocol {
 
         data class State(
             val timeRemainingMs: Long,
-            val players: List<RemotePlayer>
+            val players: List<RemotePlayer>,
+            val loot: List<LootItem> = emptyList()
         ) : ServerMessage() {
             override val type = TYPE_STATE
         }
@@ -169,7 +185,9 @@ object Protocol {
             val shooter: String,
             val target: String,
             val damage: Int,
-            val targetHealth: Int
+            val targetHealth: Int,
+            /** True for a headshot (36 base damage vs 18 body). Absent on old servers. */
+            val headshot: Boolean = false
         ) : ServerMessage() {
             override val type = TYPE_HIT_CONFIRMED
         }
@@ -194,6 +212,15 @@ object Protocol {
             override val type = TYPE_ERROR
         }
 
+        data class PickupResult(
+            val ok: Boolean,
+            val lootId: String,
+            val lootType: String,
+            val message: String
+        ) : ServerMessage() {
+            override val type = TYPE_PICKUP_RESULT
+        }
+
         data object Pong : ServerMessage() {
             override val type = TYPE_PONG
         }
@@ -212,8 +239,33 @@ object Protocol {
         val connected: Boolean,
         val position: Vector3,
         val yaw: Float,
-        val down: Boolean
+        val down: Boolean,
+        /** Magazine rounds, or null when the server predates ammo (keep local count). */
+        val ammo: Int? = null,
+        /** Reload in progress, or null when the server predates ammo. */
+        val reloading: Boolean? = null,
+        /** Equipped weapon id ("pistol"/"smg"/"sniper"), null on old servers. */
+        val weapon: String? = null,
+        val isHost: Boolean = false,
+        /** Server spawn point; changes on respawn, own entry drives pose origin. */
+        val spawnPosition: Vector3? = null
     )
+
+    /** A loot drop on the arena floor: medkit / ammo / weapon_smg / weapon_sniper. */
+    data class LootItem(
+        val id: String,
+        val type: String,
+        val position: Vector3
+    ) {
+        val label: String
+            get() = when (type) {
+                "medkit" -> "MEDKIT"
+                "ammo" -> "AMMO"
+                "weapon_smg" -> "SMG"
+                "weapon_sniper" -> "SNIPER"
+                else -> type.uppercase()
+            }
+    }
 
     fun parse(raw: String): ServerMessage? {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
@@ -228,7 +280,8 @@ object Protocol {
             TYPE_ROOM_CREATED -> ServerMessage.RoomCreated(
                 room = json.optString("room"),
                 playerId = json.optString("player_id"),
-                config = readConfig(json.optJSONObject("config"))
+                config = readConfig(json.optJSONObject("config")),
+                spawnPosition = readSpawn(json)
             )
 
             TYPE_JOINED -> ServerMessage.Joined(
@@ -236,7 +289,8 @@ object Protocol {
                 playerId = json.optString("player_id"),
                 role = json.optString("role", "guest"),
                 config = readConfig(json.optJSONObject("config")),
-                players = readPlayers(json.optJSONArray("players"))
+                players = readPlayers(json.optJSONArray("players")),
+                spawnPosition = readSpawn(json)
             )
 
             TYPE_PLAYER_JOINED -> ServerMessage.PlayerJoined(
@@ -265,15 +319,28 @@ object Protocol {
             )
 
             TYPE_STATE -> ServerMessage.State(
-                timeRemainingMs = json.optLong("time_left_ms", 0L),
-                players = readPlayers(json.optJSONArray("players"))
+                timeRemainingMs = json.optLong("time_left_ms", 0L).coerceAtLeast(0L),
+                players = readPlayers(json.optJSONArray("players")),
+                loot = readLoot(json.optJSONArray("loot"))
+            )
+
+            TYPE_PICKUP_RESULT -> ServerMessage.PickupResult(
+                ok = json.optBoolean("ok", false),
+                lootId = json.optString("loot_id", json.optString("id")),
+                // Server sends the loot kind as effect (medkit/ammo/weapon_*).
+                lootType = json.optString("effect")
+                    .ifEmpty { json.optString("loot_type") }
+                    .ifEmpty { json.optString("kind") },
+                message = json.optString("message")
+                    .ifEmpty { json.optString("reason") }
             )
 
             TYPE_HIT_CONFIRMED -> ServerMessage.HitConfirmed(
                 shooter = json.optString("shooter"),
                 target = json.optString("target"),
-                damage = json.optInt("damage", 0),
-                targetHealth = json.optInt("target_health", 0)
+                damage = json.optInt("damage", 0).coerceIn(0, 10_000),
+                targetHealth = json.optInt("target_health", 0).coerceIn(0, 10_000),
+                headshot = json.optBoolean("headshot", false)
             )
 
             TYPE_HIT_REJECTED -> ServerMessage.HitRejected(reason = json.optString("reason"))
@@ -301,15 +368,48 @@ object Protocol {
 
     // ---------------------------------------------------------------- helpers
 
-    fun vectorJson(v: Vector3): JSONArray =
-        JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
+    /** spawn_position (Phase 2) or spawn_pos; null when absent/malformed. */
+    fun readSpawn(json: JSONObject): Vector3? {
+        val array = json.optJSONArray("spawn_position")
+            ?: json.optJSONArray("spawn_pos")
+            ?: return null
+        if (array.length() < 3) return null
+        return readVector(array)
+    }
+
+    fun readLoot(array: JSONArray?): List<LootItem> {
+        if (array == null) return emptyList()
+        val result = ArrayList<LootItem>(array.length())
+        for (i in 0 until array.length()) {
+            val o = array.optJSONObject(i) ?: continue
+            val id = o.optString("id").ifEmpty { o.optString("loot_id") }
+            if (id.isEmpty()) continue
+            result += LootItem(
+                id = id,
+                type = o.optString("type").ifEmpty { o.optString("kind", "loot") },
+                position = readVector(
+                    o.optJSONArray("position") ?: o.optJSONArray("pos")
+                )
+            )
+        }
+        return result
+    }
+
+    /** NaN/infinite coordinates must never reach the wire or the renderer. */
+    private fun sanitize(value: Double, fallback: Double = 0.0): Double =
+        if (value.isFinite()) value.coerceIn(-1_000.0, 1_000.0) else fallback
+
+    fun vectorJson(v: Vector3): JSONArray = JSONArray()
+        .put(sanitize(v.x.toDouble()))
+        .put(sanitize(v.y.toDouble()))
+        .put(sanitize(v.z.toDouble()))
 
     fun readVector(array: JSONArray?): Vector3 {
         if (array == null || array.length() < 3) return Vector3.ZERO
         return Vector3(
-            array.optDouble(0, 0.0).toFloat(),
-            array.optDouble(1, 0.0).toFloat(),
-            array.optDouble(2, 0.0).toFloat()
+            sanitize(array.optDouble(0, 0.0)).toFloat(),
+            sanitize(array.optDouble(1, 0.0)).toFloat(),
+            sanitize(array.optDouble(2, 0.0)).toFloat()
         )
     }
 
@@ -321,13 +421,20 @@ object Protocol {
             result += RemotePlayer(
                 id = o.optString("id"),
                 name = o.optString("name"),
-                health = o.optInt("health", 0),
-                score = o.optInt("score", 0),
+                health = o.optInt("health", 0).coerceIn(0, 10_000),
+                score = o.optInt("score", 0).coerceIn(-100_000, 100_000),
                 ready = o.optBoolean("ready"),
                 connected = o.optBoolean("connected", true),
                 position = readVector(o.optJSONArray("pos")),
-                yaw = o.optDouble("yaw", 0.0).toFloat(),
-                down = o.optBoolean("down")
+                yaw = sanitize(o.optDouble("yaw", 0.0)).toFloat(),
+                down = o.optBoolean("down"),
+                // Nullable on purpose: an old server omits these, and the client
+                // then keeps its locally predicted ammo instead of resetting to 12.
+                ammo = if (o.has("ammo")) o.optInt("ammo", 12).coerceIn(0, 1_000) else null,
+                reloading = if (o.has("reloading")) o.optBoolean("reloading", false) else null,
+                weapon = o.optString("weapon").ifEmpty { null },
+                isHost = o.optBoolean("is_host", o.optBoolean("host", false)),
+                spawnPosition = readSpawn(o)
             )
         }
         return result
@@ -341,26 +448,54 @@ object Protocol {
         val defaults = GameConfig.DEFAULT
         if (json == null) return defaults
         return defaults.copy(
-            maxHealth = json.optInt("max_health", defaults.maxHealth),
-            damagePerHit = json.optInt("damage_per_hit", defaults.damagePerHit),
-            fireCooldownMs = json.optLong("fire_cooldown_ms", defaults.fireCooldownMs),
-            matchDurationSec = json.optInt("match_duration_sec", defaults.matchDurationSec),
+            maxHealth = json.optInt("max_health", defaults.maxHealth).coerceIn(1, 10_000),
+            damagePerHit = json.optInt(
+                "body_damage",
+                json.optInt("damage_per_hit", defaults.damagePerHit)
+            ).coerceIn(0, 1_000),
+            magSize = json.optInt("mag_size", defaults.magSize).coerceIn(1, 100),
+            reloadMs = json.optLong("reload_ms", defaults.reloadMs).coerceIn(0L, 10_000L),
+            bodyDamage = json.optInt(
+                "body_damage",
+                json.optInt("damage_per_hit", defaults.bodyDamage)
+            ).coerceIn(0, 1_000),
+            headshotDamage = json.optInt("headshot_damage", defaults.headshotDamage)
+                .coerceIn(0, 1_000),
+            fireCooldownMs = json.optLong("fire_cooldown_ms", defaults.fireCooldownMs)
+                .coerceIn(0L, 5_000L),
+            matchDurationSec = json.optInt("match_duration_sec", defaults.matchDurationSec)
+                .coerceIn(10, 3_600),
             respawnEnabled = json.optBoolean("respawn_enabled", defaults.respawnEnabled),
-            respawnDelayMs = json.optLong("respawn_delay_ms", defaults.respawnDelayMs),
-            weaponRangeM = json.optDouble("weapon_range_m", defaults.weaponRangeM.toDouble()).toFloat(),
-            playerMarkerRadiusM = json.optDouble(
-                "player_marker_radius_m",
+            respawnDelayMs = json.optLong("respawn_delay_ms", defaults.respawnDelayMs)
+                .coerceIn(0L, 60_000L),
+            weaponRangeM = sanitize(
+                json.optDouble("weapon_range_m", defaults.weaponRangeM.toDouble()),
+                defaults.weaponRangeM.toDouble()
+            ).toFloat().coerceIn(1f, 200f),
+            playerMarkerRadiusM = sanitize(
+                json.optDouble(
+                    "player_marker_radius_m",
+                    json.optDouble("target_radius_m", defaults.playerMarkerRadiusM.toDouble())
+                ),
                 defaults.playerMarkerRadiusM.toDouble()
-            ).toFloat(),
-            healthPickupCount = json.optInt("health_pickup_count", defaults.healthPickupCount),
-            pickupHealAmount = json.optInt("pickup_heal_amount", defaults.pickupHealAmount),
-            scorePerHit = json.optInt("score_per_hit", defaults.scorePerHit),
-            scorePerWin = json.optInt("score_per_win", defaults.scorePerWin),
-            hitAngularToleranceRad = json.optDouble(
-                "hit_angular_tolerance_rad",
+            ).toFloat().coerceIn(0.05f, 2f),
+            healthPickupCount = json.optInt("health_pickup_count", defaults.healthPickupCount)
+                .coerceIn(0, 50),
+            pickupHealAmount = json.optInt("pickup_heal_amount", defaults.pickupHealAmount)
+                .coerceIn(0, 1_000),
+            scorePerHit = json.optInt("score_per_hit", defaults.scorePerHit)
+                .coerceIn(0, 100_000),
+            scorePerWin = json.optInt("score_per_win", defaults.scorePerWin)
+                .coerceIn(0, 100_000),
+            hitAngularToleranceRad = sanitize(
+                json.optDouble(
+                    "hit_angular_tolerance_rad",
+                    defaults.hitAngularToleranceRad.toDouble()
+                ),
                 defaults.hitAngularToleranceRad.toDouble()
-            ).toFloat(),
+            ).toFloat().coerceIn(0f, 0.5f),
             maxAllowedDamage = json.optInt("max_allowed_damage", defaults.maxAllowedDamage)
+                .coerceIn(0, 1_000)
         )
     }
 

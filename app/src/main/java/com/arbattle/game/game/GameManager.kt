@@ -7,14 +7,22 @@ import com.arbattle.game.math.ArenaTransform
 import com.arbattle.game.math.Vector3
 import com.arbattle.game.net.MultiplayerManager
 import com.arbattle.game.net.PoseSource
+import com.arbattle.game.net.Protocol
 import com.arbattle.game.render.Beam
+import com.arbattle.game.render.ProjectedLoot
+import com.arbattle.game.render.ProjectedOpponent
 import com.arbattle.game.render.SceneModel
+import com.arbattle.game.render.SceneProjection
 import com.arbattle.game.render.TargetKind
 import com.arbattle.game.render.VirtualTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.acos
+import kotlin.math.tan
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.random.Random
 
 /**
@@ -69,6 +77,9 @@ class GameManager(
     private var lastPickupCheckMs = 0L
     private var targetSeed: Long = 0L
 
+    /** Outcome of a FIRE tap, so the UI can play the right sound/animation. */
+    enum class FireResult { FIRED, EMPTY, RELOADING, COOLDOWN, UNAVAILABLE }
+
     val hitSystem: HitSystem get() = matchManager.hitSystem
     val scoreSystem: ScoreSystem get() = matchManager.scoreSystem
 
@@ -90,13 +101,12 @@ class GameManager(
         scope.launch {
             // Mirror the authoritative enemy position into the scene model.
             matchManager.state.collectLatest { state ->
-                val enemy = state.remotePlayer
-                if (enemy != null && enemy.isConnected) {
-                    sceneModel.enemyArenaPosition = enemy.arenaPosition
-                    sceneModel.enemyVisible = state.phase == MatchPhase.PLAYING
-                } else {
-                    sceneModel.enemyVisible = false
-                }
+                sceneModel.enemyMarkerRadiusM = state.config.playerMarkerRadiusM
+                val living = state.opponents.filter { it.isConnected && !it.isDown }
+                sceneModel.opponentArenaPositions = living.map { it.arenaPosition }
+                sceneModel.enemyArenaPosition = state.remotePlayer?.arenaPosition
+                sceneModel.enemyVisible =
+                    state.phase == MatchPhase.PLAYING && living.isNotEmpty()
                 offlinePractice = !multiplayer.isConnected
             }
         }
@@ -118,20 +128,24 @@ class GameManager(
      * Cooldown, range and tracking state are all checked here; the server re-checks
      * cooldown and geometry independently.
      */
-    fun fire(): Boolean {
+    fun fire(): FireResult {
         val state = matchManager.state.value
         if (!state.canFire) {
             Logx.d(SCOPE, "fire ignored: phase=${state.phase} alive=${state.isLocalAlive}")
-            return false
+            return FireResult.UNAVAILABLE
         }
+        if (state.localPlayer.isReloading) return FireResult.RELOADING
+        if (state.localPlayer.ammo <= 0) return FireResult.EMPTY
 
         val now = System.currentTimeMillis()
-        if (!hitSystem.canFire(now)) return false
+        if (!hitSystem.canFire(now, state.localPlayer.weaponSpec.cooldownMs)) {
+            return FireResult.COOLDOWN
+        }
 
         val snapshot = trackingManager.currentSnapshot()
         if (!snapshot.isTracking) {
             Logx.d(SCOPE, "fire ignored: tracking lost")
-            return false
+            return FireResult.UNAVAILABLE
         }
 
         val config = state.config
@@ -159,6 +173,7 @@ class GameManager(
 
         hitSystem.registerShot(now)
         scoreSystem.registerShot()
+        matchManager.predictShot()
 
         if (multiplayer.isConnected) {
             multiplayer.sendFire(arenaOrigin, arenaDirection)
@@ -168,7 +183,160 @@ class GameManager(
         }
 
         Logx.d(SCOPE, "fire -> arena dir=$arenaDirection")
-        return true
+        return FireResult.FIRED
+    }
+
+    /**
+     * True when the crosshair is on the opponent: the angle between the camera
+     * forward and the opponent marker is within the server hit tolerance plus
+     * the marker's angular radius (0.055 rad + asin(0.45 / distance)).
+     */
+    fun isAimOnOpponent(): Boolean {
+        val state = matchManager.state.value
+        if (state.phase != MatchPhase.PLAYING) return false
+        val snapshot = trackingManager.currentSnapshot()
+        if (!snapshot.isTracking) return false
+        return state.opponents.any { enemy ->
+            if (!enemy.isConnected || enemy.isDown) return@any false
+            val enemyLocal = sceneModel.arenaTransform.toLocal(enemy.arenaPosition)
+            val toEnemy = enemyLocal - snapshot.position
+            val distance = toEnemy.length()
+            if (distance < 0.01f || distance > state.config.weaponRangeM) return@any false
+            val cosAngle = snapshot.forward.normalized()
+                .dot(toEnemy * (1f / distance)).coerceIn(-1f, 1f)
+            val angle = acos(cosAngle)
+            val angularRadius = asin(
+                (state.config.playerMarkerRadiusM / distance).coerceIn(0f, 1f)
+            )
+            angle <= state.config.hitAngularToleranceRad + angularRadius
+        }
+    }
+
+    /**
+     * Loot the crosshair is currently selecting: aim angle <= 0.18 rad and
+     * distance <= 8 m, nearest such item. Null when nothing is selectable.
+     * Pickup is never automatic; the UI shows an AMBIL button for this item.
+     */
+    fun lootAimTarget(): Protocol.LootItem? {
+        val state = matchManager.state.value
+        if (state.phase != MatchPhase.PLAYING || state.loot.isEmpty()) return null
+        val snapshot = trackingManager.currentSnapshot()
+        if (!snapshot.isTracking) return null
+        var best: Protocol.LootItem? = null
+        var bestDistance = Float.MAX_VALUE
+        for (item in state.loot) {
+            val local = sceneModel.arenaTransform.toLocal(item.position)
+            val toLoot = local - snapshot.position
+            val distance = toLoot.length()
+            if (distance < 0.01f || distance > 8f || distance >= bestDistance) continue
+            val cosAngle = snapshot.forward.normalized()
+                .dot(toLoot * (1f / distance)).coerceIn(-1f, 1f)
+            if (acos(cosAngle) <= 0.18f) {
+                best = item
+                bestDistance = distance
+            }
+        }
+        return best
+    }
+
+    /**
+     * Projects opponents + loot to screen space for the canvas overlay.
+     * Approximate pinhole model (65 degree horizontal FOV); good enough for
+     * markers/labels in both camera-only and AR modes.
+     */
+    fun computeProjection(viewWidth: Int, viewHeight: Int): SceneProjection {
+        val state = matchManager.state.value
+        if (state.phase != MatchPhase.PLAYING || viewWidth == 0 || viewHeight == 0) {
+            return SceneProjection()
+        }
+        val snapshot = trackingManager.currentSnapshot()
+        if (!snapshot.isTracking) return SceneProjection()
+        val forward = snapshot.forward.normalized()
+        var right = forward.cross(Vector3.UP)
+        if (right.lengthSquared() < 1e-6f) right = Vector3(1f, 0f, 0f)
+        right = right.normalized()
+        val up = right.cross(forward).normalized()
+        val focal = (viewWidth / 2f) / tan(Math.toRadians(65.0 / 2).toFloat())
+        val cx = viewWidth / 2f
+        val cy = viewHeight / 2f
+        val transform = sceneModel.arenaTransform
+        val aimedLootId = lootAimTarget()?.id
+
+        fun project(arenaPos: Vector3): Triple<Float, Float, Float> {
+            val rel = transform.toLocal(arenaPos) - snapshot.position
+            val camZ = rel.dot(forward)
+            val distance = rel.length()
+            if (camZ < 0.3f) return Triple(cx, cy, distance)
+            val x = cx + rel.dot(right) / camZ * focal
+            val y = cy - rel.dot(up) / camZ * focal
+            return Triple(x, y, distance)
+        }
+        fun onScreen(x: Float, y: Float, arenaPos: Vector3): Boolean {
+            val rel = transform.toLocal(arenaPos) - snapshot.position
+            return rel.dot(forward) >= 0.3f &&
+                x in -40f..(viewWidth + 40f) && y in -40f..(viewHeight + 40f)
+        }
+
+        val opponents = state.opponents
+            .filter { it.isConnected && !it.isDown }
+            .map { enemy ->
+                val (x, y, distance) = project(enemy.arenaPosition)
+                ProjectedOpponent(
+                    name = enemy.displayName,
+                    healthRatio = enemy.healthRatio,
+                    screenX = x,
+                    screenY = y,
+                    onScreen = onScreen(x, y, enemy.arenaPosition),
+                    bearingRad = bearingTo(enemy.arenaPosition, snapshot) ?: 0f,
+                    distanceM = distance
+                )
+            }
+        val loot = state.loot.map { item ->
+            val (x, y, distance) = project(item.position)
+            ProjectedLoot(
+                id = item.id,
+                type = item.type,
+                label = item.label,
+                screenX = x,
+                screenY = y,
+                onScreen = onScreen(x, y, item.position),
+                distanceM = distance,
+                aimed = item.id == aimedLootId
+            )
+        }
+        return SceneProjection(opponents, loot)
+    }
+
+    private fun bearingTo(
+        arenaPos: Vector3,
+        snapshot: com.arbattle.game.ar.ARTrackingManager.PoseSnapshot
+    ): Float? {
+        val local = sceneModel.arenaTransform.toLocal(arenaPos)
+        val delta = local - snapshot.position
+        if (delta.lengthSquared() < 0.0001f) return null
+        val yawTo = atan2(-delta.x, -delta.z)
+        return ArenaTransform.yawDelta(yawTo, snapshot.yaw)
+    }
+
+    /**
+     * Bearing of the opponent relative to the camera heading, radians:
+     * 0 = dead ahead, positive = to the left. Null without opponent/tracking.
+     * Drives the damage direction indicator.
+     */
+    fun opponentRelativeBearing(playerId: String? = null): Float? {
+        val state = matchManager.state.value
+        val snapshot = trackingManager.currentSnapshot()
+        if (!snapshot.isTracking) return null
+        val target = (if (playerId != null) {
+            state.allPlayers.firstOrNull { it.id == playerId && it.id != state.localPlayer.id }
+        } else null)
+            ?: state.opponents.filter { it.isConnected && !it.isDown }
+                .minByOrNull {
+                    it.arenaPosition.distanceTo(state.localPlayer.arenaPosition)
+                }
+            ?: state.remotePlayer
+            ?: return null
+        return bearingTo(target.arenaPosition, snapshot)
     }
 
     private fun predictBeamEnd(
@@ -267,31 +435,8 @@ class GameManager(
      * Periodic upkeep: pickup proximity. Cheap enough to run at 5 Hz from the main loop.
      */
     fun update() {
-        val now = System.currentTimeMillis()
-        if (now - lastPickupCheckMs < PICKUP_CHECK_INTERVAL_MS) return
-        lastPickupCheckMs = now
-
-        val state = matchManager.state.value
-        if (!state.isMatchLive) return
-
-        val snapshot = trackingManager.currentSnapshot()
-        if (!snapshot.isTracking) return
-
-        val transform = sceneModel.arenaTransform
-        val localPos = snapshot.position
-
-        for (target in sceneModel.targets) {
-            if (target.kind != TargetKind.HEALTH_PICKUP) continue
-            val localTarget = transform.toLocal(target.arenaPosition)
-            if (hitSystem.predictPickup(localPos, localTarget)) {
-                if (multiplayer.isConnected) {
-                    multiplayer.sendPickup(target.id)
-                }
-                // Remove locally; the server is the source of truth for health.
-                sceneModel.targets = sceneModel.targets.filterNot { it.id == target.id }
-                Logx.d(SCOPE, "collected pickup ${target.id}")
-            }
-        }
+        // Phase 2 loot is explicit (crosshair + AMBIL button), never auto-pickup.
+        // Legacy virtual health targets remain visual only.
     }
 
     /** Resets everything between matches. */

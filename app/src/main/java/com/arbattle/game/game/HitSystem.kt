@@ -28,7 +28,11 @@ class HitSystem(private var config: GameConfig = GameConfig.DEFAULT) {
     }
 
     /** True when the fire cooldown has elapsed. */
-    fun canFire(nowMs: Long): Boolean = nowMs - lastShotAtMs >= config.fireCooldownMs
+    fun canFire(nowMs: Long): Boolean = canFire(nowMs, config.fireCooldownMs)
+
+    /** Per-weapon cooldown (pistol 450 / smg 150 / sniper 1500 ms). */
+    fun canFire(nowMs: Long, cooldownMs: Long): Boolean =
+        nowMs - lastShotAtMs >= cooldownMs
 
     /** Remaining cooldown fraction in `[0, 1]`, for button dimming. */
     fun cooldownProgress(nowMs: Long): Float {

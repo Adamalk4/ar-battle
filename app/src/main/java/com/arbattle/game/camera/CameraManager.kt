@@ -45,6 +45,12 @@ class CameraManager(
     private var preview: Preview? = null
     private var isBound = false
 
+    /** Provider fetch in flight; guards against double-bind from repeated start(). */
+    private var isStarting = false
+
+    /** False after stop(): a late provider callback must not bind in background. */
+    private var wantRunning = false
+
     val isRunning: Boolean get() = isBound
 
     private val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
@@ -60,20 +66,26 @@ class CameraManager(
         onReady: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        wantRunning = true
         if (isBound) {
             onReady()
             return
         }
+        if (isStarting) return
+        isStarting = true
 
         val future = try {
             ProcessCameraProvider.getInstance(context)
         } catch (t: Throwable) {
+            isStarting = false
             Logx.e(SCOPE, "cannot obtain ProcessCameraProvider", t)
             onError("camera service unavailable")
             return
         }
 
         future.addListener({
+            isStarting = false
+            if (!wantRunning) return@addListener // stopped while provider loaded
             try {
                 val cameraProvider = future.get()
                 provider = cameraProvider
@@ -127,6 +139,7 @@ class CameraManager(
 
     /** Stops the capture session but keeps the manager reusable. */
     fun stop() {
+        wantRunning = false
         if (!isBound) return
         runCatching { provider?.unbindAll() }
             .onFailure { Logx.w(SCOPE, "unbind failed: ${it.message}") }

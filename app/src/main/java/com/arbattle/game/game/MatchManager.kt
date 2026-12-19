@@ -22,13 +22,10 @@ import kotlinx.coroutines.launch
  * ## Authority
  *
  * The server decides health, score, hit validity and match outcome. This class only
- * *mirrors* those decisions and adds two purely-local things:
- *  - the countdown animation between `match_start` and the first playable frame;
- *  - client-side hit **prediction** for instant feedback (rolled back if the server
- *    replies `hit_rejected`).
- *
- * It never invents damage, never ends a match on its own, and never trusts a value the
- * server has not confirmed.
+ * *mirrors* those decisions (full FFA roster, up to 8 players) and adds two
+ * purely-local things: the countdown animation and client-side prediction for
+ * ammo/reload so the HUD feels instant. It never invents damage and never ends
+ * a match on its own; a player leaving only updates the roster.
  */
 class MatchManager(private val scope: CoroutineScope) {
 
@@ -41,7 +38,29 @@ class MatchManager(private val scope: CoroutineScope) {
         data class Status(val message: String) : Event()
         data class Error(val message: String) : Event()
         data class Countdown(val secondsRemaining: Int) : Event()
-        data class HitFeedback(val damage: Int, val confirmed: Boolean) : Event()
+
+        /**
+         * A server-confirmed hit. [confirmed] is true when the local player was
+         * the shooter (show hitmarker); false when the local player was hit.
+         * [shooterId] identifies who fired, for the damage direction indicator.
+         */
+        data class HitFeedback(
+            val damage: Int,
+            val confirmed: Boolean,
+            val headshot: Boolean = false,
+            val shooterId: String? = null
+        ) : Event()
+
+        /** Server rejected a shot: "empty", "reloading", "cooldown", ... */
+        data class ShotRejected(val reason: String) : Event()
+
+        /** Loot pickup outcome from the server. */
+        data class PickupResult(
+            val ok: Boolean,
+            val lootType: String,
+            val message: String
+        ) : Event()
+
         data object RoundEnded : Event()
         data object ArenaSynced : Event()
     }
@@ -53,66 +72,95 @@ class MatchManager(private val scope: CoroutineScope) {
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
     private var countdownJob: Job? = null
+    private var reloadJob: Job? = null
 
-    /** Score bookkeeping for the local player. */
     val scoreSystem = ScoreSystem()
-
-    /** Local hit prediction engine. */
     val hitSystem = HitSystem()
+
+    // ------------------------------------------------------------------ helpers
+
+    /** Rebuilds derived fields (local/remote) from a roster. */
+    private fun MatchState.withRoster(roster: List<PlayerState>): MatchState {
+        val local = roster.firstOrNull { it.id == localPlayer.id } ?: localPlayer
+        val opponents = roster.filter { it.id != local.id }
+        // remotePlayer = nearest living opponent (aim/damage fallback), else first.
+        val nearest = opponents.filter { !it.isDown && it.isConnected }
+            .minByOrNull { it.arenaPosition.distanceTo(local.arenaPosition) }
+            ?: opponents.firstOrNull()
+        return copy(localPlayer = local, remotePlayer = nearest, allPlayers = roster)
+    }
+
+    private fun mergeDto(
+        existing: PlayerState?,
+        dto: Protocol.RemotePlayer,
+        config: GameConfig
+    ): PlayerState {
+        val base = existing ?: PlayerState.create(dto.id, dto.name, config)
+        return base.copy(
+            displayName = dto.name.ifBlank { base.displayName },
+            health = dto.health,
+            maxHealth = config.maxHealth,
+            score = dto.score,
+            isReady = dto.ready,
+            isConnected = dto.connected,
+            arenaPosition = dto.position,
+            arenaYaw = dto.yaw,
+            isDown = dto.down,
+            ammo = dto.ammo ?: base.ammo,
+            isReloading = dto.reloading ?: base.isReloading,
+            weapon = dto.weapon ?: base.weapon,
+            isHost = dto.isHost || base.isHost
+        )
+    }
 
     // ------------------------------------------------------------------ lobby
 
     fun setLocalPlayer(id: String, name: String) {
-        _state.update { it.copy(localPlayer = it.localPlayer.copy(id = id, displayName = name)) }
+        _state.update { current ->
+            val local = current.localPlayer.copy(id = id, displayName = name)
+            val roster = current.allPlayers
+                .filter { it.id != current.localPlayer.id && it.id != id } + local
+            current.withRoster(roster)
+        }
     }
 
-    fun applyRoomCreated(room: String, playerId: String) {
-        Logx.i(SCOPE, "room created: $room as $playerId")
-        _events.tryEmit(Event.Status("Room $room created. Share the code with your opponent."))
+    fun applyRoomCreated(room: String, playerId: String, spawn: Vector3?) {
+        Logx.i(SCOPE, "room created: $room as $playerId spawn=$spawn")
+        _state.update { current ->
+            val local = current.localPlayer.copy(
+                id = playerId,
+                isHost = true,
+                arenaPosition = spawn ?: current.localPlayer.arenaPosition
+            )
+            current.copy(spawnPosition = spawn ?: current.spawnPosition)
+                .withRoster(listOf(local))
+        }
+        _events.tryEmit(Event.Status("Room $room created. Share the code with your friends."))
     }
 
     fun applyJoined(message: Protocol.ServerMessage.Joined) {
         Logx.i(SCOPE, "joined room ${message.room} as ${message.playerId} (${message.role})")
         applyConfig(message.config)
-        message.players.forEach { applyRemotePlayer(it) }
-        _events.tryEmit(Event.Status("Connected to room ${message.room}."))
-    }
-
-    /**
-     * Merges a server-described player into the local mirror.
-     *
-     * The player whose id matches ours is ignored here (the local instance is owned by
-     * [setLocalPlayer] / [applyState]); everyone else becomes or updates the remote
-     * player.
-     */
-    private fun applyRemotePlayer(dto: Protocol.RemotePlayer) {
-        if (dto.id == _state.value.localPlayer.id) return
         _state.update { current ->
-            val existing = current.remotePlayer
-            val updated = if (existing != null && existing.id == dto.id) {
-                existing.copy(
-                    displayName = dto.name,
-                    health = dto.health,
-                    score = dto.score,
-                    isReady = dto.ready,
-                    isConnected = dto.connected,
-                    arenaPosition = dto.position,
-                    arenaYaw = dto.yaw,
-                    isDown = dto.down
-                )
-            } else {
-                PlayerState.create(dto.id, dto.name, current.config).copy(
-                    health = dto.health,
-                    score = dto.score,
-                    isReady = dto.ready,
-                    isConnected = dto.connected,
-                    arenaPosition = dto.position,
-                    arenaYaw = dto.yaw,
-                    isDown = dto.down
-                )
+            val local = current.localPlayer.copy(
+                id = message.playerId,
+                isHost = message.role == "host",
+                arenaPosition = message.spawnPosition ?: current.localPlayer.arenaPosition
+            )
+            var roster = listOf(local)
+            for (dto in message.players) {
+                if (dto.id == message.playerId) {
+                    roster = listOf(mergeDto(local, dto, message.config).copy(
+                        isHost = local.isHost || dto.isHost
+                    ))
+                } else {
+                    roster = roster + mergeDto(null, dto, message.config)
+                }
             }
-            current.copy(remotePlayer = updated)
+            current.copy(spawnPosition = message.spawnPosition ?: current.spawnPosition)
+                .withRoster(roster)
         }
+        _events.tryEmit(Event.Status("Connected to room ${message.room}."))
     }
 
     fun applyConfig(config: GameConfig) {
@@ -121,47 +169,63 @@ class MatchManager(private val scope: CoroutineScope) {
             current.copy(
                 config = config,
                 timeRemainingMs = config.matchDurationSec * 1000L
-            ).also {
-                it.localPlayer.maxHealth = config.maxHealth
-                it.remotePlayer?.maxHealth = config.maxHealth
+            ).also { state ->
+                state.allPlayers.forEach { it.maxHealth = config.maxHealth }
             }
         }
     }
 
     fun applyPlayerJoined(playerId: String, name: String) {
         _state.update { current ->
-            if (current.remotePlayer?.id == playerId) current
-            else current.copy(remotePlayer = (current.remotePlayer ?: PlayerState.create(playerId, name, current.config)).copy(
-                id = playerId,
-                displayName = name,
-                isConnected = true
-            ))
+            if (current.allPlayers.any { it.id == playerId }) current
+            else current.withRoster(
+                current.allPlayers + PlayerState.create(playerId, name, current.config)
+                    .copy(isConnected = true)
+            )
         }
         _events.tryEmit(Event.Status("$name joined the arena."))
     }
 
+    /** FFA: a player leaving updates the roster; the match continues. */
     fun applyPlayerLeft(playerId: String) {
+        var leftName = "A player"
         _state.update { current ->
-            if (current.remotePlayer?.id == playerId) {
-                current.copy(remotePlayer = null, phase = MatchPhase.LOBBY)
-            } else current
+            leftName = current.allPlayers.firstOrNull { it.id == playerId }
+                ?.displayName ?: leftName
+            current.withRoster(current.allPlayers.filter { it.id != playerId })
         }
-        _events.tryEmit(Event.Status("Opponent left."))
+        _events.tryEmit(Event.Status("$leftName left."))
     }
 
     fun applyReadyState(playerId: String, ready: Boolean, isLocal: Boolean) {
         _state.update { current ->
-            if (isLocal) current.copy(localPlayer = current.localPlayer.copy(isReady = ready))
-            else current.remotePlayer?.copy(isReady = ready)?.let { current.copy(remotePlayer = it) } ?: current
+            val roster = current.allPlayers.map {
+                if (it.id == playerId) it.copy(isReady = ready) else it
+            }
+            // Unknown id (ready arrived before roster): at least mirror locally.
+            if (roster.none { it.id == playerId } && isLocal) {
+                current.copy(localPlayer = current.localPlayer.copy(isReady = ready))
+            } else {
+                current.withRoster(roster)
+            }
         }
     }
 
-    /**
-     * Builds the arena transform from the server-relayed sync poses.
-     *
-     * Both devices receive the same two poses and derive the same transform; each applies
-     * the identity or the guest mapping depending on its own role.
-     */
+    /** Optimistic loadout change; server state confirms via player.weapon. */
+    fun applyLocalWeapon(weaponId: String) {
+        val spec = WeaponSpec.fromId(weaponId)
+        _state.update { current ->
+            val local = current.localPlayer.copy(
+                weapon = spec.id,
+                ammo = spec.magSize,
+                isReloading = false
+            )
+            current.withRoster(
+                current.allPlayers.map { if (it.id == local.id) local else it }
+            )
+        }
+    }
+
     fun applyArenaSync(message: Protocol.ServerMessage.ArenaSync, isHost: Boolean): ArenaTransform {
         val transform = ArenaTransform.fromSync(
             hostYaw = message.hostYaw,
@@ -171,11 +235,7 @@ class MatchManager(private val scope: CoroutineScope) {
             isHost = isHost
         )
         _state.update { it.copy(isArenaSynced = true) }
-        Logx.i(
-            SCOPE,
-            "arena sync: role=${if (isHost) "host" else "guest"} yaw=${"%.3f".format(transform.yaw)} " +
-                "t=${transform.translation}"
-        )
+        Logx.i(SCOPE, "arena sync: yaw=${"%.3f".format(transform.yaw)} t=${transform.translation}")
         _events.tryEmit(Event.ArenaSynced)
         return transform
     }
@@ -187,20 +247,19 @@ class MatchManager(private val scope: CoroutineScope) {
         applyConfig(message.config)
         scoreSystem.reset()
         hitSystem.reset()
-
         _state.update { current ->
+            val roster = current.allPlayers.map { player ->
+                player.copy().also { it.resetForNewRound(message.config) }
+            }
             current.copy(
                 phase = MatchPhase.COUNTDOWN,
                 round = message.round,
                 winnerId = null,
                 timeRemainingMs = message.config.matchDurationSec * 1000L,
-                respawnInMs = 0L
-            ).also {
-                it.localPlayer.resetForNewRound(message.config)
-                it.remotePlayer?.resetForNewRound(message.config)
-            }
+                respawnInMs = 0L,
+                loot = emptyList()
+            ).withRoster(roster)
         }
-
         runCountdown(message.startsInMs)
     }
 
@@ -217,97 +276,133 @@ class MatchManager(private val scope: CoroutineScope) {
         }
     }
 
-    /**
-     * Mirrors the authoritative 10 Hz state broadcast.
-     *
-     * Health, score, position and the timer all come from the server. The only thing
-     * computed locally is the respawn countdown when respawning is enabled.
-     */
+    /** Mirrors the authoritative state broadcast: roster, loot, timer. */
     fun applyState(message: Protocol.ServerMessage.State) {
         _state.update { current ->
-            val remote = message.players.firstOrNull { it.id != current.localPlayer.id }
-            val localSnapshot = message.players.firstOrNull { it.id == current.localPlayer.id }
-
-            val updatedLocal = localSnapshot?.let { snapshot ->
-                current.localPlayer.copy(
-                    health = snapshot.health,
-                    score = snapshot.score,
-                    isConnected = snapshot.connected,
-                    arenaPosition = snapshot.position,
-                    arenaYaw = snapshot.yaw,
-                    isDown = snapshot.down
-                )
-            } ?: current.localPlayer
-
-            val updatedRemote = remote?.let { snapshot ->
-                (current.remotePlayer ?: PlayerState.create(snapshot.id, snapshot.name, current.config)).copy(
-                    id = snapshot.id,
-                    displayName = snapshot.name,
-                    health = snapshot.health,
-                    score = snapshot.score,
-                    isReady = snapshot.ready,
-                    isConnected = snapshot.connected,
-                    arenaPosition = snapshot.position,
-                    arenaYaw = snapshot.yaw,
-                    isDown = snapshot.down
-                )
+            val roster = if (message.players.isEmpty()) {
+                current.allPlayers
+            } else {
+                message.players.map { dto ->
+                    val existing = current.allPlayers.firstOrNull { it.id == dto.id }
+                    mergeDto(existing, dto, current.config)
+                }
             }
-
-            scoreSystem.syncAuthoritative(updatedLocal.score)
-
+            val localScore = roster.firstOrNull { it.id == current.localPlayer.id }?.score
+            if (localScore != null) scoreSystem.syncAuthoritative(localScore)
+            // Respawn moves our spawn point server-side; adopt it so the
+            // broadcast pose origin does not stay at the old spawn.
+            val ownSpawn = message.players
+                .firstOrNull { it.id == current.localPlayer.id }?.spawnPosition
             current.copy(
-                localPlayer = updatedLocal,
-                remotePlayer = updatedRemote,
-                timeRemainingMs = message.timeRemainingMs
-            )
+                timeRemainingMs = message.timeRemainingMs,
+                loot = message.loot,
+                spawnPosition = ownSpawn ?: current.spawnPosition
+            ).withRoster(roster)
         }
     }
 
     fun applyHitConfirmed(message: Protocol.ServerMessage.HitConfirmed, localPlayerId: String) {
         val isLocalShooter = message.shooter == localPlayerId
-        val damage = message.damage
-
         _state.update { current ->
-            if (message.target == localPlayerId) {
-                current.copy(localPlayer = current.localPlayer.copy(
-                    health = message.targetHealth,
-                    isDown = message.targetHealth <= 0
-                ))
-            } else {
-                current.copy(remotePlayer = current.remotePlayer?.copy(
-                    health = message.targetHealth,
-                    isDown = message.targetHealth <= 0
-                ))
+            val roster = current.allPlayers.map { player ->
+                if (player.id == message.target) {
+                    player.copy(
+                        health = message.targetHealth,
+                        isDown = message.targetHealth <= 0
+                    )
+                } else player
             }
+            current.withRoster(roster)
         }
-
-        if (isLocalShooter) {
-            scoreSystem.registerConfirmedHit(damage)
-            _events.tryEmit(Event.HitFeedback(damage, confirmed = true))
-        } else {
-            _events.tryEmit(Event.HitFeedback(damage, confirmed = false))
-        }
+        if (isLocalShooter) scoreSystem.registerConfirmedHit(message.damage)
+        _events.tryEmit(
+            Event.HitFeedback(
+                damage = message.damage,
+                confirmed = isLocalShooter,
+                headshot = message.headshot,
+                shooterId = message.shooter
+            )
+        )
     }
 
     fun applyHitRejected(message: Protocol.ServerMessage.HitRejected) {
-        Logx.d(SCOPE, "server rejected a predicted hit: ${message.reason}")
-        // The predicted score is rolled back by ScoreSystem when the client tracks it.
-        _events.tryEmit(Event.Status("Shot rejected: ${message.reason}"))
+        Logx.d(SCOPE, "server rejected a shot: ${message.reason}")
+        if (message.reason == "empty") {
+            _state.update { current ->
+                current.withRoster(
+                    current.allPlayers.map {
+                        if (it.id == current.localPlayer.id) it.copy(ammo = 0) else it
+                    }
+                )
+            }
+        }
+        _events.tryEmit(Event.ShotRejected(message.reason))
+    }
+
+    fun applyPickupResult(message: Protocol.ServerMessage.PickupResult) {
+        Logx.i(SCOPE, "pickup ok=${message.ok} type=${message.lootType} ${message.message}")
+        _events.tryEmit(Event.PickupResult(message.ok, message.lootType, message.message))
+    }
+
+    // ------------------------------------------------------------------ weapon
+
+    /** Optimistic ammo spend for a dispatched shot; server state corrects it. */
+    fun predictShot() {
+        _state.update { current ->
+            current.withRoster(
+                current.allPlayers.map {
+                    if (it.id == current.localPlayer.id) {
+                        it.copy(ammo = (it.ammo - 1).coerceAtLeast(0))
+                    } else it
+                }
+            )
+        }
+    }
+
+    /**
+     * Starts the local reload mirror for the equipped weapon: blocks firing
+     * immediately and refills after the weapon's reload time. The server is
+     * authoritative; its state broadcast overrides this. The local timer only
+     * matters against an old server that ignores `reload`, or offline.
+     */
+    fun startLocalReload() {
+        val spec = _state.value.localPlayer.weaponSpec
+        _state.update { current ->
+            current.withRoster(
+                current.allPlayers.map {
+                    if (it.id == current.localPlayer.id) it.copy(isReloading = true) else it
+                }
+            )
+        }
+        reloadJob?.cancel()
+        reloadJob = scope.launch {
+            delay(spec.reloadMs)
+            _state.update { current ->
+                if (current.localPlayer.isReloading) {
+                    current.withRoster(
+                        current.allPlayers.map {
+                            if (it.id == current.localPlayer.id) {
+                                it.copy(ammo = spec.magSize, isReloading = false)
+                            } else it
+                        }
+                    )
+                } else current
+            }
+        }
     }
 
     fun applyMatchEnd(message: Protocol.ServerMessage.MatchEnd, localPlayerId: String) {
         countdownJob?.cancel()
         _state.update { current ->
+            val roster = current.allPlayers.map { player ->
+                message.scores[player.id]?.let { player.copy(score = it) } ?: player
+            }
+            message.scores[localPlayerId]?.let { scoreSystem.syncAuthoritative(it) }
             current.copy(
                 phase = MatchPhase.ENDED,
                 winnerId = message.winnerId,
                 timeRemainingMs = 0L
-            ).also {
-                message.scores[localPlayerId]?.let { score ->
-                    it.localPlayer.score = score
-                    scoreSystem.syncAuthoritative(score)
-                }
-            }
+            ).withRoster(roster)
         }
         Logx.i(SCOPE, "match end: winner=${message.winnerId} reason=${message.reason}")
         _events.tryEmit(Event.RoundEnded)
@@ -332,34 +427,36 @@ class MatchManager(private val scope: CoroutineScope) {
     fun resetToLobby() {
         countdownJob?.cancel()
         countdownJob = null
+        reloadJob?.cancel()
+        reloadJob = null
         scoreSystem.reset()
         hitSystem.reset()
         _state.update { current ->
-            MatchState(
-                phase = MatchPhase.LOBBY,
-                config = current.config,
-                localPlayer = current.localPlayer.copy(
+            val roster = current.allPlayers.map {
+                it.copy(
                     isReady = false,
                     isDown = false,
                     health = current.config.maxHealth,
-                    score = 0
-                ),
-                remotePlayer = current.remotePlayer?.copy(isReady = false),
+                    score = 0,
+                    ammo = it.weaponSpec.magSize,
+                    isReloading = false
+                )
+            }
+            MatchState(
+                phase = MatchPhase.LOBBY,
+                config = current.config,
+                localPlayer = current.localPlayer,
+                remotePlayer = null,
                 timeRemainingMs = current.config.matchDurationSec * 1000L,
                 round = current.round,
                 winnerId = null,
-                isArenaSynced = false
-            )
+                isArenaSynced = false,
+                loot = emptyList(),
+                spawnPosition = current.spawnPosition
+            ).withRoster(roster)
         }
     }
 
-    /**
-     * Where the enemy should be drawn, in local device space.
-     *
-     * [com.arbattle.game.game.MultiplayerManager] writes the converted position straight
-     * into the [com.arbattle.game.render.SceneModel]; this helper exists so gameplay code
-     * and tests can reason about the conversion in one place.
-     */
     fun enemyLocalPosition(transform: ArenaTransform): Vector3? =
         _state.value.remotePlayer?.arenaPosition?.let(transform::toLocal)
 }

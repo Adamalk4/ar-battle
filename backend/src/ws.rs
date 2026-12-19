@@ -39,15 +39,51 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
     while let Some(Ok(message)) = stream.next().await {
         match message {
             Message::Text(text) => {
+                if text.len() > 16_384 {
+                    let _ = tx.send(
+                        json!({
+                            "type": "error",
+                            "code": "message_too_large",
+                            "message": "Message exceeds the 16 KB limit.",
+                        })
+                        .to_string(),
+                    );
+                    continue;
+                }
                 let value: Value = match serde_json::from_str(&text) {
                     Ok(v) => v,
                     Err(err) => {
-                        tracing::debug!(%err, "ignoring malformed frame");
+                        tracing::debug!(%err, "malformed frame");
+                        let _ = tx.send(
+                            json!({
+                                "type": "error",
+                                "code": "bad_message",
+                                "message": "Malformed JSON message.",
+                            })
+                            .to_string(),
+                        );
                         continue;
                     }
                 };
 
                 let msg_type = value.get("type").and_then(Value::as_str).unwrap_or("");
+
+                // One socket, one room: a second create/join would orphan
+                // the first room's slot (leaked room, stranded opponent).
+                if (msg_type == "create_room" || msg_type == "join_room")
+                    && ctx.room_code.is_some()
+                {
+                    let _ = tx.send(
+                        json!({
+                            "type": "error",
+                            "code": "already_in_room",
+                            "message": "Leave the current room before creating or joining another.",
+                        })
+                        .to_string(),
+                    );
+                    continue;
+                }
+
                 match msg_type {
                     "create_room" => {
                         let name = value
@@ -71,7 +107,21 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             .unwrap_or("Player")
                             .to_string();
 
-                        if code.is_empty() {
+                        // Code-guessing cap: 10 failed joins/minute/socket.
+                        if ctx.join_fail_window_start.elapsed() > std::time::Duration::from_secs(60) {
+                            ctx.join_fail_count = 0;
+                            ctx.join_fail_window_start = std::time::Instant::now();
+                        }
+                        if ctx.join_fail_count >= 10 {
+                            let _ = tx.send(
+                                json!({
+                                    "type": "error",
+                                    "code": "rate_limited",
+                                    "message": "Too many failed join attempts; wait a minute and retry.",
+                                })
+                                .to_string(),
+                            );
+                        } else if code.is_empty() {
                             let _ = tx.send(
                                 json!({
                                     "type": "error",
@@ -81,7 +131,11 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                 .to_string(),
                             );
                         } else {
-                            state.join_room(&mut ctx, code, name, tx.clone()).await;
+                            match state.join_room(&mut ctx, code, name, tx.clone()).await {
+                                None => ctx.join_fail_count = 0,
+                                Some("room_not_found") => ctx.join_fail_count += 1,
+                                Some(_) => {}
+                            }
                         }
                     }
 

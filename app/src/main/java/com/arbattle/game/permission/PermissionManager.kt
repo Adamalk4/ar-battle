@@ -74,6 +74,12 @@ class PermissionManager(private val activity: FragmentActivity) {
             onResult(Result.GRANTED)
             return
         }
+        if (pendingCallback != null) {
+            // A request is already on screen; launching again would stack dialogs
+            // and silently drop the first callback.
+            Logx.d(SCOPE, "camera permission request already pending")
+            return
+        }
         pendingCallback = onResult
         launcher.launch(REQUIRED)
     }

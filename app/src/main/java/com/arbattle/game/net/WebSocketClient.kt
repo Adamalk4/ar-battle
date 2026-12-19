@@ -65,6 +65,13 @@ class WebSocketClient(private val scope: CoroutineScope) {
     /** Set by [disconnect] so an intentional close does not trigger a reconnect. */
     private var intentionallyClosed = false
 
+    /**
+     * Incremented on every connect/disconnect. Callbacks from a torn-down socket
+     * carry an old generation and are ignored, so a late onFailure from the
+     * previous socket cannot mark the new one DISCONNECTED or spawn a duplicate.
+     */
+    private var generation = 0
+
     val isConnected: Boolean get() = status.value == Status.CONNECTED
 
     fun connect(targetUrl: String) {
@@ -96,6 +103,7 @@ class WebSocketClient(private val scope: CoroutineScope) {
         }
 
         // Tear down any previous/in-flight socket so retries or URL changes take effect at once.
+        generation++
         reconnectJob?.cancel()
         reconnectJob = null
         webSocket?.cancel()
@@ -121,15 +129,18 @@ class WebSocketClient(private val scope: CoroutineScope) {
 
         status.value = if (reconnectAttempts == 0) Status.CONNECTING else Status.RECONNECTING
         Logx.d("WS", "connecting to $target (attempt ${reconnectAttempts + 1})")
+        val gen = generation
 
         webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (gen != generation) return
                 reconnectAttempts = 0
                 status.value = Status.CONNECTED
                 Logx.i("WS", "connected")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (gen != generation) return
                 _incoming.tryEmit(text)
             }
 
@@ -139,17 +150,20 @@ class WebSocketClient(private val scope: CoroutineScope) {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (gen != generation) return
                 Logx.i("WS", "server closing: $code $reason")
                 webSocket.close(1000, null)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (gen != generation) return
                 status.value = Status.DISCONNECTED
                 Logx.i("WS", "closed: $code $reason")
                 if (!intentionallyClosed) scheduleReconnect()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (gen != generation) return
                 status.value = Status.DISCONNECTED
                 Logx.w("WS", "failure: ${t.javaClass.simpleName}: ${t.message}")
                 _errors.tryEmit(t.message ?: t.javaClass.simpleName)
@@ -189,6 +203,7 @@ class WebSocketClient(private val scope: CoroutineScope) {
     }
 
     fun disconnect() {
+        generation++
         intentionallyClosed = true
         reconnectJob?.cancel()
         reconnectJob = null

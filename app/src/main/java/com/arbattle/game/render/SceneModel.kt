@@ -66,6 +66,14 @@ class SceneModel {
     @Volatile
     var enemyVisible: Boolean = false
 
+    /** Enemy marker radius in metres, mirrored from the server config (0.45). */
+    @Volatile
+    var enemyMarkerRadiusM: Float = 0.45f
+
+    /** All living opponents (arena space) for the GL marker pass, FFA up to 7. */
+    @Volatile
+    var opponentArenaPositions: List<Vector3> = emptyList()
+
     /** Static virtual objects in arena space. */
     @Volatile
     var targets: List<VirtualTarget> = emptyList()
@@ -103,6 +111,8 @@ class SceneModel {
         arenaTransform = ArenaTransform.IDENTITY
         enemyArenaPosition = null
         enemyVisible = false
+        enemyMarkerRadiusM = 0.45f
+        opponentArenaPositions = emptyList()
         targets = emptyList()
         beams = emptyList()
         renderEnabled = true

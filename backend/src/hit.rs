@@ -90,13 +90,48 @@ pub fn ray_hits_sphere(
     }
 }
 
+/// Vertical offset (m) above target centre that counts as a headshot.
+pub const HEADSHOT_OFFSET_M: f32 = 0.22;
+
+/// Headshot + damage for a shot already confirmed as a hit.
+///
+/// Headshot: the ray's closest point to the target centre sits more than
+/// 0.22 m above it. Falloff: full damage to `falloff_start_m`, then linear
+/// to 60% at `range_m`. Mirrors `shotDamage` in cloudflare/src/index.ts.
+#[allow(clippy::too_many_arguments)]
+pub fn shot_damage(
+    origin: Vec3,
+    direction: Vec3,
+    target_pos: Vec3,
+    body_damage: i32,
+    headshot_damage: i32,
+    falloff_start_m: f32,
+    range_m: f32,
+    max_allowed_damage: i32,
+) -> (bool, i32) {
+    let aim = normalize(direction);
+    let to_target = sub(target_pos, origin);
+    let distance = length(to_target);
+    let t = dot(to_target, aim);
+    let closest_y = origin[1] + aim[1] * t;
+    let headshot = closest_y - target_pos[1] > HEADSHOT_OFFSET_M;
+    let base = if headshot { headshot_damage } else { body_damage };
+    let factor = if distance <= falloff_start_m {
+        1.0
+    } else {
+        (1.0 - 0.4 * (distance - falloff_start_m) / (range_m - falloff_start_m)).max(0.6)
+    };
+    let damage = ((base as f32 * factor).round() as i32).max(1).min(max_allowed_damage);
+    (headshot, damage)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const RADIUS: f32 = 0.35;
+    const RADIUS: f32 = 0.45;
     const RANGE: f32 = 25.0;
-    const TOL: f32 = 0.03;
+    const TOL: f32 = 0.055;
 
     #[test]
     fn straight_shot_hits() {
@@ -127,8 +162,19 @@ mod tests {
         let origin = [0.0, 0.0, 0.0];
         let dir = [0.0, 0.0, -1.0];
         let target = [0.15, 0.0, -8.0]; // small lateral offset
-        // Angle ~ atan(0.15/8) ≈ 0.0187 rad, inside the 0.03 tolerance.
+        // Angle ~ atan(0.15/8) ≈ 0.0187 rad, inside the 0.055 tolerance.
         assert!(ray_hits_sphere(origin, dir, target, RADIUS, RANGE, TOL));
+    }
+
+    #[test]
+    fn tolerance_alone_hits_beyond_marker_radius() {
+        // 1.0 m lateral at 20 m: outside the 0.45 m sphere, but the aim
+        // angle atan(1/20) ≈ 0.050 rad is inside the 0.055 tolerance.
+        let origin = [0.0, 0.0, 0.0];
+        let dir = [0.0, 0.0, -1.0];
+        assert!(ray_hits_sphere(origin, dir, [1.0, 0.0, -20.0], RADIUS, RANGE, TOL));
+        // atan(1.2/20) ≈ 0.060 rad is outside tolerance and the sphere.
+        assert!(!ray_hits_sphere(origin, dir, [1.2, 0.0, -20.0], RADIUS, RANGE, TOL));
     }
 
     #[test]
@@ -145,12 +191,67 @@ mod tests {
         let dir = [0.0, 0.0, -1.0];
         let target = [0.0, 0.0, -8.0];
         let hit = ray_intersect_sphere(origin, dir, target, RADIUS).unwrap();
-        // Entry point is 8 - 0.35 = 7.65 along the ray.
-        assert!((hit - 7.65).abs() < 1e-3);
+        // Entry point is 8 - 0.45 = 7.55 along the ray.
+        assert!((hit - 7.55).abs() < 1e-3);
     }
 
     #[test]
     fn degenerate_direction_falls_back_to_forward() {
         assert_eq!(normalize([0.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
+    }
+
+    // Pistol damage: body 18, headshot 36, falloff past 12 m to 60% at 25 m.
+    fn dmg(origin: Vec3, dir: Vec3, target: Vec3) -> (bool, i32) {
+        shot_damage(origin, dir, target, 18, 36, 12.0, 25.0, 110)
+    }
+
+    #[test]
+    fn body_shot_full_damage_close() {
+        // Centre-mass at 6 m: no falloff, not a headshot.
+        assert_eq!(dmg([0.0, 1.5, 0.0], [0.0, 0.0, -1.0], [0.0, 1.5, -6.0]), (false, 18));
+    }
+
+    #[test]
+    fn aim_above_centre_is_headshot() {
+        // Aiming 0.3 m above centre at 6 m: closest point ~0.30 m above
+        // centre (> 0.22), so 36 damage with no falloff.
+        assert_eq!(dmg([0.0, 1.5, 0.0], [0.0, 0.3, -6.0], [0.0, 1.5, -6.0]), (true, 36));
+    }
+
+    #[test]
+    fn aim_slightly_above_centre_is_body() {
+        // 0.15 m above centre stays under the 0.22 headshot line.
+        assert_eq!(dmg([0.0, 1.5, 0.0], [0.0, 0.15, -6.0], [0.0, 1.5, -6.0]), (false, 18));
+    }
+
+    #[test]
+    fn falloff_at_max_range_is_sixty_percent() {
+        // 25 m: factor 0.6 -> body round(18*0.6)=11, headshot round(36*0.6)=22.
+        assert_eq!(dmg([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 0.0, -25.0]), (false, 11));
+        assert_eq!(dmg([0.0, 0.0, 0.0], [0.0, 0.3, -25.0], [0.0, 0.0, -25.0]), (true, 22));
+    }
+
+    #[test]
+    fn falloff_mid_range_and_boundary() {
+        // Exactly 12 m: still full. 18.5 m: factor 0.8 -> round(18*0.8)=14.
+        assert_eq!(dmg([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 0.0, -12.0]), (false, 18));
+        assert_eq!(dmg([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 0.0, -18.5]), (false, 14));
+    }
+
+    #[test]
+    fn smg_and_sniper_damage() {
+        // SMG body 10/head 20, falloff 8->20 m: at 20 m factor 0.6 -> 6.
+        let smg = |dir: Vec3, target: Vec3| {
+            shot_damage([0.0, 0.0, 0.0], dir, target, 10, 20, 8.0, 20.0, 110)
+        };
+        assert_eq!(smg([0.0, 0.0, -1.0], [0.0, 0.0, -5.0]), (false, 10));
+        assert_eq!(smg([0.0, 0.0, -1.0], [0.0, 0.0, -20.0]), (false, 6));
+        // Sniper body 55/head 110, falloff 30->40 m: headshot close = 110
+        // (one-shot kill), body at 40 m = round(55*0.6) = 33.
+        let sniper = |dir: Vec3, target: Vec3| {
+            shot_damage([0.0, 1.5, 0.0], dir, target, 55, 110, 30.0, 40.0, 110)
+        };
+        assert_eq!(sniper([0.0, 0.3, -6.0], [0.0, 1.5, -6.0]), (true, 110));
+        assert_eq!(sniper([0.0, 0.0, -1.0], [0.0, 1.5, -40.0]), (false, 33));
     }
 }

@@ -14,16 +14,55 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#0b1020;
+  html, body { margin:0; padding:0; height:100%; height:100dvh; overflow:hidden; background:#0b1020;
     font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#eef2ff;
     touch-action:none; overscroll-behavior:none; }
   #bg { position:fixed; inset:0; background:radial-gradient(120% 120% at 50% 20%, #24356e 0%, #101a3d 45%, #070b18 100%); }
   #cam { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; display:none; }
   #vignette { position:fixed; inset:0; pointer-events:none;
     background:radial-gradient(90% 90% at 50% 50%, transparent 55%, rgba(0,0,0,.45) 100%); }
-  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; background:rgba(255,60,60,.45); transition:opacity .45s; }
-  #hitmark { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); font-size:44px; font-weight:800;
-    color:#ffd166; text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; pointer-events:none; transition:opacity .3s; z-index:30; }
+  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; z-index:28;
+    background:radial-gradient(85% 85% at 50% 50%, rgba(255,40,40,.06) 42%, rgba(255,30,30,.55) 100%);
+    transition:opacity .45s; }
+  #hitmark { position:fixed; left:50%; top:calc(50% + 44px); transform:translate(-50%,-50%); font-size:26px; font-weight:800;
+    color:#ffd166; text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; pointer-events:none; transition:opacity .3s; z-index:30;
+    white-space:nowrap; }
+  #hitmark.small { font-size:16px; font-weight:600; }
+  #hitmark.big { font-size:34px; }
+  /* hitmarker X + floating damage number */
+  #hitX { position:fixed; left:50%; top:50%; width:54px; height:54px; z-index:31; pointer-events:none;
+    transform:translate(-50%,-50%) scale(.7); opacity:0; }
+  #hitX span { position:absolute; left:50%; top:50%; width:20px; height:4px; border-radius:2px;
+    background:#fff; box-shadow:0 0 7px rgba(0,0,0,.85); }
+  #hitX span:nth-child(1) { transform:translate(-130%,-190%) rotate(45deg); }
+  #hitX span:nth-child(2) { transform:translate(30%,-190%) rotate(-45deg); }
+  #hitX span:nth-child(3) { transform:translate(-130%,90%) rotate(-45deg); }
+  #hitX span:nth-child(4) { transform:translate(30%,90%) rotate(45deg); }
+  #hitX.show { animation:hitXpop .38s ease-out; }
+  #hitX.headshot span { background:#ff3b4e; }
+  #hitX.headshot { width:72px; height:72px; }
+  #hitX.kill span { background:#ffd166; }
+  @keyframes hitXpop {
+    0% { opacity:1; transform:translate(-50%,-50%) scale(1.25); }
+    35% { opacity:1; transform:translate(-50%,-50%) scale(1); }
+    100% { opacity:0; transform:translate(-50%,-50%) scale(.92); }
+  }
+  #dmgNum { position:fixed; left:50%; top:calc(50% - 58px); transform:translate(-50%,0); z-index:31;
+    font-size:26px; font-weight:900; color:#ffd166; text-shadow:0 2px 10px rgba(0,0,0,.8);
+    opacity:0; pointer-events:none; white-space:nowrap; }
+  #dmgNum.headshot { color:#ff5468; font-size:32px; }
+  #dmgNum.kill { color:#ffd166; font-size:36px; }
+  #dmgNum.show { animation:dmgFloat .85s ease-out; }
+  @keyframes dmgFloat {
+    0% { opacity:0; transform:translate(-50%,10px) scale(.85); }
+    18% { opacity:1; transform:translate(-50%,0) scale(1.08); }
+    40% { transform:translate(-50%,-8px) scale(1); }
+    100% { opacity:0; transform:translate(-50%,-34px) scale(1); }
+  }
+  /* damage direction arc, rotated toward the opponent relative to aim */
+  #dmgDir { position:fixed; left:50%; top:50%; width:210px; height:210px; z-index:29; pointer-events:none;
+    transform:translate(-50%,-50%); opacity:0; transition:opacity .5s; }
+  #dmgDir svg { width:100%; height:100%; overflow:visible; }
 
   /* crosshair */
   #cross { position:fixed; left:50%; top:50%; width:46px; height:46px; transform:translate(-50%,-50%);
@@ -36,6 +75,80 @@
     background:linear-gradient(to right, #fff 0 32%, transparent 32% 68%, #fff 68% 100%); }
   #cross .dot { position:absolute; left:50%; top:50%; width:5px; height:5px; border-radius:50%;
     background:#ffd166; transform:translate(-50%,-50%); box-shadow:0 0 6px rgba(0,0,0,.8); }
+  #cross { transition:transform .09s ease-out; }
+  #cross.on-target { transform:translate(-50%,-50%) scale(1.22);
+    filter:drop-shadow(0 0 7px rgba(255,45,70,.95)); }
+  #cross.on-target:before {
+    background:linear-gradient(to bottom, #ff2d46 0 32%, transparent 32% 68%, #ff2d46 68% 100%); }
+  #cross.on-target:after {
+    background:linear-gradient(to right, #ff2d46 0 32%, transparent 32% 68%, #ff2d46 68% 100%); }
+  #cross.on-target .dot { background:#ff2d46; width:7px; height:7px; }
+
+  /* hand + pistol viewmodel (inline SVG, bottom-right, never over the crosshair) */
+  #viewmodel { position:fixed; z-index:18; pointer-events:none;
+    right:calc(env(safe-area-inset-right) + 138px); bottom:-26px;
+    width:min(40vw, 415px); aspect-ratio:440/320;
+    transform-origin:72% 92%; transition:transform .16s ease-out, opacity .3s, filter .3s;
+    opacity:.38; filter:saturate(.65) brightness(.8); }
+  #viewmodel.ingame { opacity:1; filter:none; }
+  #viewmodel.recoil { transform:translate(7px,15px) rotate(2.6deg); transition:transform .045s ease-out; }
+  #viewmodel.reloading { animation:reloadDip var(--reload-ms,1600ms) ease-in-out; }
+  @keyframes reloadDip {
+    0% { transform:translate(0,0) rotate(0); }
+    16% { transform:translate(-6px,52px) rotate(-10deg); }
+    52% { transform:translate(-4px,58px) rotate(-12deg); }
+    80% { transform:translate(2px,-6px) rotate(2deg); }
+    100% { transform:translate(0,0) rotate(0); }
+  }
+  #vmSway { position:absolute; inset:0; animation:vmSway 3.4s ease-in-out infinite alternate; }
+  @keyframes vmSway {
+    from { transform:translate(0,0) rotate(0); }
+    to { transform:translate(-5px,7px) rotate(-.7deg); }
+  }
+  #vmSway > svg { width:100%; height:100%; display:block;
+    filter:drop-shadow(-8px 10px 14px rgba(0,0,0,.45)); }
+  #slideGroup { transition:transform .16s ease-out; }
+  #viewmodel.recoil #slideGroup { transform:translate(13px,6px); transition:transform .04s ease-out; }
+  #magGroup { }
+  #viewmodel.reloading #magGroup { animation:magDrop var(--reload-ms,1600ms) ease-in-out; }
+  @keyframes magDrop {
+    0%,10% { transform:translate(0,0) rotate(0); opacity:1; }
+    30% { transform:translate(-16px,86px) rotate(-14deg); opacity:0; }
+    55% { transform:translate(-16px,86px) rotate(-14deg); opacity:0; }
+    74% { transform:translate(0,10px) rotate(0); opacity:1; }
+    84%,100% { transform:translate(0,0) rotate(0); opacity:1; }
+  }
+  #vmSway > #muzzle { position:absolute; left:24.5%; top:23.5%; width:34%; height:auto; aspect-ratio:1; pointer-events:none;
+    transform:translate(-50%,-50%) rotate(-24deg) scale(.55); opacity:0;
+    transition:opacity .07s, transform .07s; }
+  #vmSway > #muzzle.on { opacity:1; transform:translate(-50%,-50%) rotate(-24deg) scale(1.12);
+    transition:none; }
+
+  /* ammo + reload cluster next to FIRE */
+  #ammoBox { position:fixed; z-index:34; display:none; text-align:center; pointer-events:none;
+    right:calc(env(safe-area-inset-right) + 22px);
+    bottom:calc(env(safe-area-inset-bottom) + 156px); width:118px; }
+  #ammoNum { font-size:34px; font-weight:900; line-height:1; text-shadow:0 2px 10px rgba(0,0,0,.85); }
+  #ammoNum .inf { font-size:22px; opacity:.8; }
+  #ammoNum.low { color:#ffb35c; }
+  #ammoNum.empty { color:#ff5468; }
+  #reloadBarWrap { height:7px; margin-top:6px; border-radius:4px; overflow:hidden;
+    background:rgba(255,255,255,.18); opacity:0; transition:opacity .15s; }
+  #reloadBar { height:100%; width:0%; border-radius:4px;
+    background:linear-gradient(90deg,#ffb35c,#ffd166); }
+  #reloadBtn { position:fixed; z-index:35; display:none; flex:none;
+    right:calc(env(safe-area-inset-right) + 154px);
+    bottom:calc(env(safe-area-inset-bottom) + 36px);
+    width:94px; height:94px; border-radius:50%; font-size:15px; font-weight:900; letter-spacing:.5px;
+    background:radial-gradient(circle at 35% 30%, #3d5a99, #1d2c52 72%);
+    border:3px solid rgba(255,255,255,.45); box-shadow:0 10px 28px rgba(0,0,0,.5); }
+  #reloadBtn:disabled { opacity:.4; }
+  #reloadBtn.urgent { border-color:#ff5468; animation:reloadPulse .55s ease-in-out infinite alternate; }
+  @keyframes reloadPulse {
+    from { box-shadow:0 0 0 rgba(255,84,104,.0); }
+    to { box-shadow:0 0 26px rgba(255,84,104,.85); }
+  }
+  #fire.reloading { filter:grayscale(.75) brightness(.65); }
 
   /* opponent marker */
   #marker { position:fixed; z-index:15; transform:translate(-50%,-50%); pointer-events:none; display:none;
@@ -68,20 +181,20 @@
 
   /* lobby panel */
   #panel { position:fixed; z-index:40; left:calc(env(safe-area-inset-left) + 12px); top:50%;
-    transform:translateY(-50%); width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 24px);
+    transform:translateY(-50%); width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px);
     overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y;
     background:rgba(10,15,34,.88); border:1px solid rgba(255,255,255,.16); border-radius:18px;
-    padding:16px; backdrop-filter:blur(8px); box-shadow:0 18px 50px rgba(0,0,0,.5); }
-  #panel h1 { margin:0 0 2px; font-size:26px; letter-spacing:.5px; }
+    padding:13px 15px; backdrop-filter:blur(8px); box-shadow:0 18px 50px rgba(0,0,0,.5); }
+  #panel h1 { margin:0 0 2px; font-size:24px; letter-spacing:.5px; }
   #panel h1 .accent { color:#ffd166; }
-  .sub { font-size:13px; opacity:.82; margin-bottom:12px; line-height:1.45; }
-  label { display:block; font-size:11px; font-weight:700; letter-spacing:.8px; opacity:.75; margin:10px 0 4px; }
-  input { width:100%; padding:11px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.22);
+  .sub { font-size:13px; opacity:.82; margin-bottom:8px; line-height:1.45; }
+  label { display:block; font-size:11px; font-weight:700; letter-spacing:.8px; opacity:.75; margin:7px 0 3px; }
+  input { width:100%; padding:9px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.22);
     background:rgba(255,255,255,.08); color:#fff; font-size:16px; outline:none; }
   input:focus { border-color:#ffd166; }
   #roomCodeInput { text-transform:uppercase; letter-spacing:4px; font-weight:800; text-align:center; }
-  .btnrow { display:flex; gap:8px; margin-top:10px; }
-  button { flex:1; padding:13px 10px; border-radius:12px; border:1px solid rgba(255,255,255,.2);
+  .btnrow { display:flex; gap:8px; margin-top:8px; }
+  button { flex:1; padding:11px 10px; border-radius:12px; border:1px solid rgba(255,255,255,.2);
     background:rgba(255,255,255,.1); color:#fff; font-size:15px; font-weight:800; cursor:pointer; }
   button:active { transform:scale(.98); }
   button:disabled { opacity:.38; }
@@ -91,8 +204,8 @@
   #roomBig { display:none; text-align:center; margin:12px 0 2px; }
   #roomBig .code { font-size:44px; font-weight:900; letter-spacing:8px; color:#ffd166; line-height:1.1; }
   #roomBig .lbl { font-size:11px; letter-spacing:2px; opacity:.75; font-weight:700; }
-  #status { margin-top:12px; font-size:14px; line-height:1.5; background:rgba(255,255,255,.07);
-    border-radius:10px; padding:10px 12px; min-height:42px; }
+  #status { margin-top:9px; font-size:14px; line-height:1.5; background:rgba(255,255,255,.07);
+    border-radius:10px; padding:8px 11px; min-height:38px; }
   .hint { font-size:12px; opacity:.72; line-height:1.5; margin-top:10px; }
   #menuBtn { position:fixed; z-index:41; left:calc(env(safe-area-inset-left) + 12px);
     bottom:calc(env(safe-area-inset-bottom) + 14px); flex:none; width:auto; padding:11px 18px;
@@ -113,6 +226,78 @@
   #rotate { position:fixed; inset:0; z-index:60; display:none; align-items:center; justify-content:center;
     text-align:center; padding:30px; background:rgba(7,11,24,.92); font-size:20px; font-weight:700; line-height:1.6; }
   @media (orientation:portrait) and (max-width:700px) { #rotate { display:flex; } }
+
+  /* Phase 2: roster, loadout, multi markers, loot */
+  .loadout { display:flex; gap:6px; margin-top:4px; }
+  .chip { flex:1; padding:9px 4px; font-size:13px; border-radius:10px; line-height:1.25; }
+  .chip span { display:block; font-size:10px; font-weight:600; opacity:.75; }
+  .chip.selected { outline:2px solid #ffd166; background:rgba(255,209,102,.18); }
+  #playerList { background:rgba(255,255,255,.06); border-radius:10px; padding:6px 10px;
+    font-size:13px; max-height:150px; overflow-y:auto; }
+  .prow { display:flex; justify-content:space-between; gap:8px; padding:3px 0; }
+  .prow .pname { font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prow .pmeta { opacity:.85; white-space:nowrap; font-size:12px; }
+  .prow.me .pname { color:#7CFC9B; }
+  .prow.off { opacity:.45; }
+  #oppLayer, #lootLayer { position:fixed; inset:0; pointer-events:none; }
+  #oppLayer { z-index:19; } #lootLayer { z-index:19; }
+  .oppMarker { position:absolute; transform:translate(-50%,-50%); text-align:center; display:none; }
+  .oppMarker .ring { margin:0 auto; border:3px solid #ff5468; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,84,104,.28) 0%, rgba(255,84,104,.06) 65%, transparent 72%);
+    box-shadow:0 0 18px rgba(255,84,104,.55), inset 0 0 14px rgba(255,84,104,.35); position:relative; }
+  .oppMarker .ring:after { content:""; position:absolute; left:50%; top:50%; width:22%; height:22%;
+    border:2px solid rgba(255,255,255,.9); border-radius:50%; transform:translate(-50%,-50%); }
+  .oppMarker .tag { margin-top:4px; font-size:13px; font-weight:700; text-shadow:0 1px 5px #000; white-space:nowrap; }
+  .oppMarker .hpbar { width:64px; height:6px; margin:3px auto 0; border-radius:3px;
+    background:rgba(255,255,255,.25); overflow:hidden; }
+  .oppMarker .hpbar > div { height:100%; background:linear-gradient(90deg,#ff5468,#ffb35c); }
+  .lootMarker { position:absolute; transform:translate(-50%,-50%); text-align:center; display:none; }
+  .lootMarker .licon { margin:0 auto; width:34px; height:34px; border-radius:9px; display:flex;
+    align-items:center; justify-content:center; font-size:15px; font-weight:900; color:#08131f;
+    border:2px solid rgba(255,255,255,.85); box-shadow:0 4px 14px rgba(0,0,0,.55); }
+  .lootMarker.medkit .licon { background:#2ee6a8; }
+  .lootMarker.ammo .licon { background:#ffd166; font-size:11px; }
+  .lootMarker.weapon_smg .licon { background:#38b6ff; font-size:11px; }
+  .lootMarker.weapon_sniper .licon { background:#c792ff; font-size:11px; }
+  .lootMarker .ltag { margin-top:2px; font-size:11px; font-weight:800; text-shadow:0 1px 5px #000; white-space:nowrap; }
+  .lootMarker.near .licon { outline:3px solid #7CFC9B; }
+  #pickupBtn { position:fixed; z-index:36; display:none; flex:none; left:50%;
+    transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 30px);
+    width:auto; padding:16px 30px; border-radius:999px; font-size:18px; font-weight:900;
+    background:linear-gradient(135deg,#2ee6a8,#38b6ff); border:3px solid rgba(255,255,255,.7);
+    color:#06231c; box-shadow:0 12px 34px rgba(46,230,168,.5); }
+  #pickupBtn:active { transform:translateX(-50%) scale(.97); }
+  #pickupBtn:disabled { opacity:.45; }
+  #weaponName { font-size:13px; font-weight:900; letter-spacing:2px; color:#ffd166;
+    text-shadow:0 2px 8px rgba(0,0,0,.85); }
+  #miniLoadout { position:fixed; z-index:24; display:none; gap:5px; pointer-events:none;
+    left:calc(env(safe-area-inset-left) + 12px); top:calc(env(safe-area-inset-top) + 74px); }
+  #miniLoadout span { font-size:10px; font-weight:900; letter-spacing:1px; padding:4px 8px;
+    border-radius:999px; background:rgba(8,12,28,.62); border:1px solid rgba(255,255,255,.25); opacity:.65; }
+  #miniLoadout span.cur { opacity:1; border-color:#ffd166; color:#ffd166; }
+  #demoBadge { position:fixed; z-index:55; display:none;
+    left:calc(env(safe-area-inset-left) + 12px);
+    bottom:calc(env(safe-area-inset-bottom) + 64px); font-size:11px; font-weight:900; letter-spacing:2px;
+    background:rgba(255,209,102,.92); color:#241a02; padding:4px 12px; border-radius:999px; pointer-events:none; }
+  #cross .scopeRing { position:absolute; left:50%; top:50%; width:118px; height:118px;
+    transform:translate(-50%,-50%); border:3px solid rgba(20,24,34,.88); border-radius:50%;
+    box-shadow:0 0 0 2px rgba(255,255,255,.35), inset 0 0 24px rgba(0,0,0,.35); display:none; }
+  #cross.scope .scopeRing { display:block; }
+  #cross.on-loot:before { background:linear-gradient(to bottom, #2ee6a8 0 32%, transparent 32% 68%, #2ee6a8 68% 100%); }
+  #cross.on-loot:after { background:linear-gradient(to right, #2ee6a8 0 32%, transparent 32% 68%, #2ee6a8 68% 100%); }
+  #cross.on-loot .dot { background:#2ee6a8; }
+  /* weapon viewmodel variants */
+  #smgParts, #sniperParts, #smgMag { display:none; }
+  #viewmodel.weapon-smg #smgParts, #viewmodel.weapon-smg #smgMag { display:block; }
+  #viewmodel.weapon-sniper #sniperParts { display:block; }
+  #viewmodel.weapon-smg { width:min(44vw, 455px); }
+  #viewmodel.weapon-sniper { width:min(48vw, 500px); }
+  #viewmodel.weapon-smg #accentStripe { stroke:#38b6ff; }
+  #viewmodel.weapon-sniper #accentStripe { stroke:#c792ff; }
+  #viewmodel.weapon-smg.recoil { transform:translate(4px,8px) rotate(1.4deg); }
+  #viewmodel.weapon-sniper.recoil { transform:translate(12px,26px) rotate(4.5deg); transition:transform .07s ease-out; }
+  #viewmodel.weapon-smg #muzzle { left:11%; top:16%; }
+  #viewmodel.weapon-sniper #muzzle { left:3.5%; top:11%; }
 </style>
 </head>
 <body>
@@ -120,10 +305,133 @@
 <video id="cam" autoplay playsinline muted></video>
 <div id="vignette"></div>
 <div id="flash"></div>
-<div id="marker"><div class="ring" id="markerRing"></div><div class="tag" id="markerTag">Lawan</div></div>
-<div id="cross"><div class="dot"></div></div>
-<div id="hitmark">✕</div>
+<div id="oppLayer"></div>
+<div id="lootLayer"></div>
+<div id="cross"><div class="scopeRing"></div><div class="dot"></div></div>
+<div id="hitmark"></div>
+<div id="hitX"><span></span><span></span><span></span><span></span></div>
+<div id="dmgNum"></div>
+<div id="dmgDir"><svg viewBox="0 0 210 210">
+  <path d="M 48 52 A 82 82 0 0 1 162 52" fill="none" stroke="rgba(255,45,70,.92)"
+        stroke-width="13" stroke-linecap="round"/>
+  <path d="M 48 52 A 82 82 0 0 1 162 52" fill="none" stroke="rgba(255,150,160,.75)"
+        stroke-width="4" stroke-linecap="round"/>
+</svg></div>
 <div id="arrow"></div>
+
+<!-- Hand + pistol viewmodel, drawn as inline SVG. Barrel points up-left toward
+     (but never covering) the crosshair; grip/hand bottom-right. -->
+<div id="viewmodel"><div id="vmSway">
+<svg viewBox="0 0 440 320" aria-hidden="true">
+  <defs>
+    <linearGradient id="slideTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5a6373"/><stop offset="1" stop-color="#333a46"/>
+    </linearGradient>
+    <linearGradient id="slideSide" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3c434f"/><stop offset="1" stop-color="#22262e"/>
+    </linearGradient>
+    <linearGradient id="gripGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#31363f"/><stop offset="1" stop-color="#1b1e24"/>
+    </linearGradient>
+    <linearGradient id="skinGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2ab7d"/><stop offset="1" stop-color="#b57a4e"/>
+    </linearGradient>
+    <linearGradient id="skinDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c98a5e"/><stop offset="1" stop-color="#96603a"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#0b0d11" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <!-- forearm + sleeve coming in from bottom-right -->
+    <path d="M440 320 L440 238 L372 252 L330 320 Z" fill="#2e4a7a"/>
+    <path d="M440 238 L372 252 L362 282 L440 272 Z" fill="#243c66"/>
+    <path d="M386 246 L340 320 L440 320 L440 262 Z" fill="url(#skinDark)"/>
+    <!-- magazine (drops out during reload) -->
+    <g id="magGroup">
+      <path d="M292 262 L344 248 L358 306 L306 320 Z" fill="url(#gripGrad)"/>
+      <path d="M300 296 L352 282 L358 306 L306 320 Z" fill="#14171c"/>
+      <path d="M306 320 L358 306 L362 320 Z" fill="#0f1116"/>
+      <g id="smgMag">
+        <path d="M284 256 L342 242 L364 320 L304 320 Z" fill="#20242c"/>
+        <path d="M292 276 L350 262 M298 296 L356 282" stroke="#38b6ff" stroke-width="4" fill="none"/>
+      </g>
+    </g>
+    <!-- grip -->
+    <path d="M262 196 L332 180 L350 262 L294 276 Z" fill="url(#gripGrad)"/>
+    <path d="M276 214 L330 202 M282 234 L336 222 M288 254 L342 242"
+          stroke="#12151a" stroke-width="4" fill="none"/>
+    <!-- frame + trigger guard + trigger -->
+    <path d="M168 158 L322 196 L330 214 L262 210 L252 196 L196 182 Q176 178 168 158 Z" fill="#262b33"/>
+    <path d="M196 182 Q190 214 224 220 L256 214 L252 196 L224 202 Q206 200 204 186 Z" fill="#1c2027"/>
+    <path d="M232 200 Q226 212 234 218" fill="none" stroke="#0b0d11" stroke-width="5"/>
+    <!-- slide group (kicks back on fire) -->
+    <g id="slideGroup">
+      <path d="M112 78 L296 138 L322 182 L150 126 Z" fill="url(#slideTop)"/>
+      <path d="M150 126 L322 182 L326 208 L162 156 Z" fill="url(#slideSide)"/>
+      <path d="M112 78 L150 126 L162 156 L124 106 Z" fill="#454e5c"/>
+      <ellipse cx="122" cy="100" rx="13" ry="19" transform="rotate(-24 122 100)" fill="#0a0c0f"/>
+      <ellipse cx="122" cy="100" rx="6" ry="10" transform="rotate(-24 122 100)" fill="#000"/>
+      <!-- ejection port + barrel hood -->
+      <path d="M238 128 L282 142 L292 160 L248 146 Z" fill="#14171d"/>
+      <path d="M246 134 L276 144 L282 154 L252 144 Z" fill="#6b7484"/>
+      <!-- rear serrations -->
+      <path d="M292 166 L306 170 M288 178 L304 182 M286 190 L302 194"
+            stroke="#101318" stroke-width="5" fill="none"/>
+      <!-- accent stripe + markings -->
+      <path id="accentStripe" d="M168 142 L262 170" stroke="#ffd166" stroke-width="4" fill="none"/>
+      <path d="M176 154 L214 164" stroke="#98a2b3" stroke-width="3" fill="none"/>
+      <!-- SMG: long suppressor barrel -->
+      <g id="smgParts">
+        <path d="M120 82 L36 42 L48 68 L130 106 Z" fill="#2b3038"/>
+        <path d="M36 42 L48 68 L62 62 L52 38 Z" fill="#171b21"/>
+        <path d="M66 56 L76 76 M88 66 L98 86" stroke="#38b6ff" stroke-width="4" fill="none"/>
+        <path d="M196 118 L238 132 L234 150 L194 138 Z" fill="#20242c"/>
+      </g>
+      <!-- Sniper: long thin barrel + scope -->
+      <g id="sniperParts">
+        <path d="M118 88 L8 30 L14 44 L124 102 Z" fill="#232830"/>
+        <path d="M8 30 L30 40 L36 54 L14 44 Z" fill="#12151b"/>
+        <path d="M224 94 L308 116 L304 132 L220 110 Z" fill="#171b21"/>
+        <ellipse cx="226" cy="102" rx="7" ry="11" transform="rotate(-14 226 102)" fill="#7dd8ff"/>
+        <path d="M252 92 L272 97 L270 110 L250 105 Z" fill="#232830"/>
+        <path d="M244 112 L262 117 L260 130 L242 125 Z" fill="#12151b"/>
+      </g>
+      <!-- sights -->
+      <path d="M128 66 L140 70 L138 84 L126 80 Z" fill="#14171d"/>
+      <circle cx="133" cy="70" r="3.2" fill="#7CFC9B" stroke="none"/>
+      <path d="M288 124 L312 132 L316 146 L294 140 Z" fill="#14171d"/>
+      <circle cx="298" cy="134" r="3" fill="#7CFC9B" stroke="none"/>
+      <circle cx="309" cy="137" r="3" fill="#7CFC9B" stroke="none"/>
+      <!-- hammer / beavertail -->
+      <path d="M322 182 L344 190 L340 208 L326 208 Z" fill="#22262e"/>
+    </g>
+    <!-- hand: back of hand over grip -->
+    <path d="M330 196 Q378 190 392 232 Q402 272 376 300 L344 262 L336 224 Z" fill="url(#skinGrad)"/>
+    <!-- fingers wrapping the front of the grip -->
+    <g fill="url(#skinGrad)">
+      <rect x="252" y="196" width="66" height="27" rx="13" transform="rotate(-13 285 210)"/>
+      <rect x="258" y="224" width="64" height="26" rx="13" transform="rotate(-13 290 237)"/>
+      <rect x="266" y="250" width="58" height="24" rx="12" transform="rotate(-13 295 262)"/>
+    </g>
+    <g fill="url(#skinDark)" stroke="none" opacity=".55">
+      <path d="M258 216 L316 202 L318 214 L262 228 Z"/>
+      <path d="M264 243 L320 230 L322 242 L268 255 Z"/>
+    </g>
+    <!-- index finger along the frame, above trigger guard -->
+    <path d="M318 196 Q268 186 232 190 Q216 192 218 204 Q220 214 238 213 L316 214 Z" fill="url(#skinGrad)"/>
+    <!-- thumb along the slide side -->
+    <path d="M340 210 Q306 178 272 172 Q256 170 254 182 Q253 194 272 198 L330 224 Z" fill="url(#skinDark)"/>
+    <!-- knuckle shading -->
+    <path d="M352 214 Q372 226 374 252" fill="none" stroke="#96603a" stroke-width="4" opacity=".6"/>
+  </g>
+</svg>
+<svg id="muzzle" viewBox="0 0 120 120" aria-hidden="true">
+  <polygon points="60,2 70,42 112,24 80,54 118,60 80,68 104,102 70,78 60,118 50,78 16,102 40,68 2,60 40,54 8,24 50,42"
+           fill="#ffb35c" opacity=".92"/>
+  <polygon points="60,26 67,50 92,40 74,57 96,60 74,65 86,86 67,72 60,96 53,72 34,86 46,65 24,60 46,57 28,40 53,50"
+           fill="#ffe9a8"/>
+  <circle cx="60" cy="60" r="13" fill="#fff6d8"/>
+</svg>
+</div></div>
 
 <div id="hud">
   <div class="hudrow">
@@ -143,7 +451,13 @@
   <div class="hint" id="sensorHint">Tap dulu biar kamera belakang nyala dan arah iPad kebaca. Kalau ditolak, tetap bisa main pakai geser layar buat bidik.</div>
 
   <label>NAMA KAMU</label>
-  <input id="nameInput" value="Adek" maxlength="16" autocomplete="off">
+  <input id="nameInput" value="Adek" maxlength="24" autocomplete="off">
+  <label>SENJATA (LOADOUT)</label>
+  <div class="loadout" id="loadout">
+    <button type="button" class="chip selected" data-weapon="pistol">PISTOL<span>18 dmg · mag 12</span></button>
+    <button type="button" class="chip" data-weapon="smg">SMG<span>10 dmg · mag 30 · cepat</span></button>
+    <button type="button" class="chip" data-weapon="sniper">SNIPER<span>55 dmg · mag 5 · scope</span></button>
+  </div>
   <label>SERVER</label>
   <input id="serverInput" autocomplete="off" autocapitalize="off" spellcheck="false">
   <div class="btnrow">
@@ -157,6 +471,9 @@
 
   <div id="roomBig"><div class="lbl">KODE ROOM</div><div class="code" id="roomCodeBig">----</div></div>
 
+  <label>PEMAIN <span id="playerCount"></span></label>
+  <div id="playerList"><div class="prow"><span class="pname">Belum masuk room</span><span class="pmeta">maks 8 pemain</span></div></div>
+
   <div class="btnrow">
     <button id="syncBtn" disabled>SYNC ARENA</button>
     <button id="readyBtn" disabled>READY</button>
@@ -169,12 +486,22 @@
   <div id="status">Belum nyambung. Create room sendiri, atau isi kode dari lawan terus JOIN.</div>
   <div class="hint">Cara main: berdua arahin kamera ke titik yang sama (sudut tembok enak), tap <b>SYNC ARENA</b>,
     terus <b>READY</b> berdua, lalu <b>START MATCH</b>. Ikuti panah di layar buat nyari marker lawan, bidik pakai
-    crosshair di tengah, tembak pakai tombol FIRE.<br><br>
+    crosshair di tengah (jadi <b style="color:#ff5468">merah</b> kalau bidikan pas ke lawan,
+    <b style="color:#2ee6a8">hijau</b> kalau pas ke loot), tembak pakai tombol FIRE.
+    Pilih senjata di loadout sebelum START (host yang start, min. 2 pemain, maks 8 FFA).
+    Tap <b>RELOAD</b> buat isi ulang, bidik tengah marker buat headshot (damage 2x).
+    Loot di lantai (medkit/ammo/senjata) diambil pakai tombol <b>AMBIL</b> yang muncul pas crosshair dekat loot.<br><br>
     Biar kayak app: di Safari tap <b>Share</b> → <b>Add to Home Screen</b>.</div>
 </div>
 
 <button id="menuBtn">☰ Menu</button>
+<div id="ammoBox"><div id="weaponName">PISTOL</div><div id="ammoNum"><span id="ammoCur">12</span> <span class="inf">/ ∞</span></div>
+  <div id="reloadBarWrap"><div id="reloadBar"></div></div></div>
+<button id="reloadBtn">⟳<br>RELOAD</button>
+<button id="pickupBtn">AMBIL</button>
 <button id="fire">FIRE</button>
+<div id="miniLoadout"><span data-w="pistol">PISTOL</span><span data-w="smg">SMG</span><span data-w="sniper">SNIPER</span></div>
+<div id="demoBadge">DEMO — NGGAK NYAMBUNG SERVER</div>
 <div id="countdown"></div>
 
 <div id="endbox">
@@ -196,27 +523,126 @@ const els = {};
 ["cam","panel","status","nameInput","serverInput","roomCodeInput","createBtn","joinBtn","syncBtn",
  "readyBtn","startBtn","disconnectBtn","sensorBtn","sensorHint","roomBig","roomCodeBig","hud",
  "myName","opName","myHpNum","opHpNum","myHpFill","opHpFill","timer","roundScore","fire","menuBtn",
- "cross","marker","markerRing","markerTag","arrow","countdown","endbox","endTitle","endDetail",
- "rematchBtn","endLeaveBtn","flash","hitmark"].forEach(id => els[id] = $(id));
+ "cross","arrow","countdown","endbox","endTitle","endDetail",
+ "rematchBtn","endLeaveBtn","flash","hitmark","hitX","dmgNum","dmgDir","viewmodel","muzzle",
+ "ammoBox","ammoNum","ammoCur","weaponName","reloadBarWrap","reloadBar","reloadBtn",
+ "playerList","playerCount","loadout","oppLayer","lootLayer","pickupBtn","miniLoadout",
+ "demoBadge"].forEach(id => els[id] = $(id));
 
 const DEG = Math.PI / 180;
-const wrapAngle = a => { while (a > Math.PI) a -= 2*Math.PI; while (a < -Math.PI) a += 2*Math.PI; return a; };
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Demo is opt-in with exactly ?demo=1 and can never touch the network (send/connect guard).
+const IS_DEMO = new URLSearchParams(location.search).get("demo") === "1";
+// Defensive numeric helpers: malformed server data must never NaN-out the client.
+// (wrapAngle(Infinity) would otherwise loop forever and hang the tab.)
+const num = (v, d) => { const n = typeof v === "number" ? v :
+  (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+  return Number.isFinite(n) ? n : d; };
+const clamp = (v, lo, hi) => { v = num(v, lo); return Math.max(lo, Math.min(hi, v)); };
+const clampNum = (v, lo, hi, d) => clamp(num(v, d), lo, hi);
+const wrapAngle = a => { a = num(a, 0);
+  while (a > Math.PI) a -= 2*Math.PI; while (a < -Math.PI) a += 2*Math.PI; return a; };
+// Server/user strings are only ever rendered via textContent; cleanText also caps
+// length and strips control chars so a hostile name cannot break layout.
+const cleanText = (v, fallback, max) => {
+  let t = typeof v === "string" ? v : (typeof v === "number" ? String(v) : "");
+  t = t.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return (t || fallback || "").slice(0, max || 64);
+};
+const vec3 = (v, fallback) => (Array.isArray(v) && v.length >= 3 &&
+  [v[0], v[1], v[2]].every(x => Number.isFinite(num(x, NaN))))
+  ? [num(v[0], 0), num(v[1], 0), num(v[2], 0)] : (fallback || null);
+const normalizeRoomCode = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
 // Yaw-only rotation, identical to Android Vector3.rotatedYaw.
 const rotYaw = (a, v) => { const c = Math.cos(a), s = Math.sin(a);
   return [v[0]*c + v[2]*s, v[1], -v[0]*s + v[2]*c]; };
 
 // ---------------------------------------------------------------- state
-let ws = null, connected = false;
+let ws = null, connected = false, connecting = false, connectTimer = null;
 let myId = null, isHost = false, roomCode = null;
-let opponent = null;              // {id,name,health,score,ready,connected,pos,yaw,down}
-let opponentIsWeb = false;
-let config = { max_health:100, damage_per_hit:12, fire_cooldown_ms:450, match_duration_sec:120 };
+// FFA roster (max 8 incl. self): id -> {id,name,health,score,ready,connected,pos,yaw,down,role,weapon}
+const players = new Map();
+let spawnPosition = null;         // arena pos from server spawn_position (Phase 2)
+let lootItems = [];               // [{id,type,pos}] from state.loot
+let lootTarget = null;            // loot currently under crosshair (pickup button)
+let lastPickupAt = 0, lastPickupId = null;
+let wakeLock = null, wakeLockRequesting = false;
+const WEAPONS = {
+  pistol: { label: "PISTOL", damage: 18, headshot: 36, cooldown: 450,  mag: 12, reload: 1600 },
+  smg:    { label: "SMG",    damage: 10, headshot: 20, cooldown: 150,  mag: 30, reload: 2000 },
+  sniper: { label: "SNIPER", damage: 55, headshot: 110, cooldown: 1500, mag: 5,  reload: 2600 }
+};
+const validWeapon = w => (typeof w === "string" && WEAPONS[w]) ? w : null;
+let selectedWeapon = "pistol";    // loadout choice in lobby
+let currentWeapon = "pistol";     // actually equipped (loot can change it mid-match)
+// Phase 1 FPS tuning. Server config (room_created/joined/match_start) overrides
+// these; defaults match the shared spec so an older server still plays right.
+let config = { max_health:100, damage_per_hit:18, body_damage:18, headshot_damage:36,
+  fire_cooldown_ms:450, match_duration_sec:120,
+  mag_size:12, reload_ms:1600, hit_tolerance_rad:0.055, target_radius_m:0.45 };
+// Only known numeric keys, range-clamped: a bad config (0 health, negative
+// cooldown, NaN tolerance) must not break HUD math or enable fire spam.
+function mergeConfig(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return;
+  const ranges = { max_health: [1, 1000], damage_per_hit: [0, 1000], body_damage: [0, 1000],
+    headshot_damage: [0, 2000], fire_cooldown_ms: [100, 5000], match_duration_sec: [10, 3600],
+    mag_size: [1, 100], reload_ms: [100, 10000], hit_tolerance_rad: [0.001, 1],
+    hit_tolerance: [0.001, 1], tolerance_rad: [0.001, 1], hit_tolerance_deg: [0.1, 60],
+    target_radius_m: [0.05, 3], target_radius: [0.05, 3], radius_m: [0.05, 3] };
+  for (const k in ranges)
+    if (k in c) config[k] = clampNum(c[k], ranges[k][0], ranges[k][1], config[k]);
+  if (c.weapons && typeof c.weapons === "object") {   // per-weapon stats from server
+    config.weapons = config.weapons || {};
+    for (const w in WEAPONS) {
+      const sw = c.weapons[w];
+      if (!sw || typeof sw !== "object") continue;
+      const cur = Object.assign({}, WEAPONS[w], config.weapons[w] || {});
+      cur.damage   = clampNum(sw.damage ?? sw.body_damage, 0, 1000, cur.damage);
+      cur.headshot = clampNum(sw.headshot_damage ?? sw.headshot, 0, 2000, cur.headshot);
+      cur.cooldown = clampNum(sw.fire_cooldown_ms ?? sw.cooldown_ms ?? sw.cooldown, 50, 5000, cur.cooldown);
+      cur.mag      = Math.round(clampNum(sw.mag_size ?? sw.mag, 1, 100, cur.mag));
+      cur.reload   = clampNum(sw.reload_ms ?? sw.reload, 100, 10000, cur.reload);
+      config.weapons[w] = cur;
+    }
+  }
+}
+// Tolerate alternate key spellings from the server for tolerance / radius.
+const hitTolerance = () => clampNum(config.hit_tolerance_rad ?? config.hit_tolerance ??
+  config.tolerance_rad ??
+  (config.hit_tolerance_deg != null ? config.hit_tolerance_deg * DEG : 0.055), 0.001, 1, 0.055);
+const targetRadius = () => clampNum(config.target_radius_m ?? config.target_radius ??
+  config.radius_m ?? 0.45, 0.05, 3, 0.45);
+// Effective weapon stats: spec defaults, overridden by config.weapons[w].
+// Flat legacy config (mag_size etc.) only overrides pistol, so an old/generic
+// config can never shrink an SMG mag to 12 after a loot pickup.
+function weaponStats() {
+  const base = WEAPONS[currentWeapon];
+  const over = (config.weapons && config.weapons[currentWeapon]) || {};
+  const st = { label: base.label,
+    damage: num(over.damage, base.damage), headshot: num(over.headshot, base.headshot),
+    cooldown: num(over.cooldown, base.cooldown), mag: num(over.mag, base.mag),
+    reload: num(over.reload, base.reload) };
+  if (currentWeapon === "pistol") {
+    st.damage = clampNum(config.body_damage ?? config.damage_per_hit, 0, 1000, st.damage);
+    st.headshot = clampNum(config.headshot_damage, 0, 2000, st.headshot);
+    st.cooldown = clampNum(config.fire_cooldown_ms, 100, 5000, st.cooldown);
+    st.mag = Math.round(clampNum(config.mag_size, 1, 100, st.mag));
+    st.reload = clampNum(config.reload_ms, 100, 10000, st.reload);
+  }
+  st.mag = Math.max(1, Math.round(st.mag));
+  return st;
+}
+const magSize = () => weaponStats().mag;
+const reloadMs = () => weaponStats().reload;
+const cooldownMs = () => weaponStats().cooldown;
 let phase = "lobby";              // lobby | countdown | playing | ended
 let round = 1, timeLeftMs = 120000, myScore = 0;
 let myReady = false, arenaSynced = false, syncSent = false;
 let tf = { yaw: 0, t: [0,0,0] };  // local -> arena: rotYaw(tf.yaw, p) + tf.t
-let lastFireAt = 0, poseTimer = null, countdownTimer = null;
+let lastFireAt = 0, lastDryClickAt = 0, lastPoseSentAt = 0, lastSyncAt = 0, lastStartAt = 0;
+let poseTimer = null, countdownTimer = null, countdownEndsAt = 0;
+let fireCooldownTimer = null, reloadAnimTimer = null;
+let myAmmo = 12, myReloading = false, reloadStartedAt = 0, reloadAnimUntil = 0;
+let prevMyHealth = 100;
 
 // Own pose: fixed position like Android camera-only mode, orientation from sensors/drag.
 const LOCAL_POS = [0, 1.5, 0];
@@ -226,8 +652,107 @@ let manualYaw = 0, manualPitch = 0, useSensor = false, sensorSeen = false;
 els.serverInput.value =
   (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
 
-function setStatus(msg) { els.status.textContent = msg; }
-function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+function setStatus(msg) { els.status.textContent = cleanText(msg, "", 320); }
+function send(obj) {
+  if (IS_DEMO) return false;                    // demo never touches the network
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try { ws.send(JSON.stringify(obj)); return true; } catch (_) { return false; }
+}
+const socketOpen = () => !IS_DEMO && !!ws && ws.readyState === WebSocket.OPEN;
+
+// ---------------------------------------------------------------- sound (WebAudio synth, no assets)
+let audioCtx = null, masterGain = null, noiseBuf = null;
+function ensureAudio() {
+  try {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.5;
+      masterGain.connect(audioCtx.destination);
+      noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.5, audioCtx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
+      const pr = audioCtx.resume();
+      if (pr && pr.catch) pr.catch(() => {});   // iOS may reject outside a gesture; next tap retries
+    }
+  } catch (_) { /* sound is best-effort */ }
+  syncWakeLock();   // pointerdown is also our best wake-lock activation moment
+}
+// iOS Safari only unlocks audio inside a user gesture.
+addEventListener("pointerdown", ensureAudio, { passive: true });
+addEventListener("touchend", ensureAudio, { passive: true });
+
+function noiseBurst(dur, filterType, freqFrom, freqTo, gain, when) {
+  if (!audioCtx || audioCtx.state !== "running") return;
+  const t = audioCtx.currentTime + (when || 0);
+  const src = audioCtx.createBufferSource(); src.buffer = noiseBuf;
+  src.loop = true;
+  const f = audioCtx.createBiquadFilter(); f.type = filterType;
+  f.frequency.setValueAtTime(freqFrom, t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(40, freqTo), t + dur);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f); f.connect(g); g.connect(masterGain);
+  src.start(t); src.stop(t + dur + 0.02);
+}
+function tone(type, freqFrom, freqTo, dur, gain, when) {
+  if (!audioCtx || audioCtx.state !== "running") return;
+  const t = audioCtx.currentTime + (when || 0);
+  const o = audioCtx.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(freqFrom, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, freqTo), t + dur);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(masterGain);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  gunshot(weapon) {
+    if (weapon === "smg") {          // light, fast crack
+      noiseBurst(0.09, "bandpass", 4200, 900, 0.55);
+      noiseBurst(0.1, "lowpass", 1800, 400, 0.4);
+      tone("sine", 140, 70, 0.08, 0.45);
+    } else if (weapon === "sniper") { // heavy boom
+      noiseBurst(0.3, "bandpass", 2200, 300, 1.0);
+      noiseBurst(0.45, "lowpass", 1100, 90, 0.95);
+      tone("sine", 82, 30, 0.34, 1.0);
+    } else {                          // pistol crack + body thump
+      noiseBurst(0.16, "bandpass", 3200, 500, 0.9);
+      noiseBurst(0.22, "lowpass", 1400, 180, 0.7);
+      tone("sine", 110, 42, 0.16, 0.85);
+    }
+  },
+  pickup() { tone("triangle", 660, 660, 0.08, 0.3); tone("triangle", 990, 990, 0.12, 0.3, 0.08); },
+  select() { noiseBurst(0.04, "bandpass", 2000, 1200, 0.4); tone("square", 800, 600, 0.05, 0.12); },
+  emptyClick() {
+    noiseBurst(0.035, "highpass", 2500, 2500, 0.35);
+    tone("square", 1400, 900, 0.04, 0.12);
+  },
+  reload() { // two clicks timed to the dip / magazine-in of the animation
+    const ms = reloadMs();
+    noiseBurst(0.05, "bandpass", 1800, 900, 0.5, ms * 0.00014);          // mag out
+    tone("square", 700, 420, 0.05, 0.14, ms * 0.00014);
+    noiseBurst(0.06, "bandpass", 2400, 1100, 0.65, ms * 0.00072);         // mag in / slide
+    tone("square", 950, 560, 0.06, 0.18, ms * 0.00072);
+    if (currentWeapon === "sniper")  // bolt cycle click mid-reload
+      noiseBurst(0.05, "bandpass", 1500, 800, 0.55, ms * 0.00045);
+  },
+  hitTick(headshot) {
+    tone("square", headshot ? 2500 : 1850, headshot ? 2500 : 1850, 0.045, 0.22);
+    if (headshot) tone("square", 3200, 3200, 0.05, 0.2, 0.055);
+  },
+  kill() { tone("triangle", 880, 880, 0.09, 0.3); tone("triangle", 1320, 1320, 0.14, 0.3, 0.09); },
+  damageThud() {
+    tone("sine", 78, 38, 0.22, 0.95);
+    noiseBurst(0.14, "lowpass", 500, 120, 0.55);
+  }
+};
 
 // ---------------------------------------------------------------- orientation
 // Quaternion helpers (three.js DeviceOrientationControls convention).
@@ -248,7 +773,7 @@ function qRotate(q, v) {
           iz*w + iw*-z + ix*-y - iy*-x];
 }
 function onOrientation(e) {
-  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  if (!Number.isFinite(e.alpha) || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
   sensorSeen = true;
   if (!useSensor) return;
   const alpha = e.alpha * DEG, beta = e.beta * DEG, gamma = e.gamma * DEG;
@@ -262,8 +787,26 @@ function onOrientation(e) {
   q = qMul(q, qAxis(0,0,1,-orient));
   const f = qRotate(q, [0,0,-1]);
   const len = Math.hypot(f[0], f[1], f[2]) || 1;
-  forward = [f[0]/len, f[1]/len, f[2]/len];
+  const raw = [f[0]/len, f[1]/len, f[2]/len];
+  // Low-pass the aim vector (lerp + renormalize handles angle wrap for free).
+  // Time-based: tau 38 ms => alpha ~0.35 per 60 Hz event, ~0.58 at 30 Hz,
+  // so jitter dies but a deliberate turn still tracks with no felt lag.
+  const now = performance.now();
+  if (!smoothForward || !smoothForward.every(Number.isFinite) || now - lastOrientAt > 400) {
+    smoothForward = raw;
+  } else {
+    const dt = Math.max(1, now - lastOrientAt);
+    const a = 1 - Math.exp(-dt / 38);
+    const s = [smoothForward[0] + (raw[0]-smoothForward[0]) * a,
+               smoothForward[1] + (raw[1]-smoothForward[1]) * a,
+               smoothForward[2] + (raw[2]-smoothForward[2]) * a];
+    const sl = Math.hypot(s[0], s[1], s[2]) || 1;
+    smoothForward = [s[0]/sl, s[1]/sl, s[2]/sl];
+  }
+  lastOrientAt = now;
+  forward = smoothForward;
 }
+let smoothForward = null, lastOrientAt = 0;
 function manualForward() {
   const cp = Math.cos(manualPitch);
   forward = [-Math.sin(manualYaw)*cp, Math.sin(manualPitch), -Math.cos(manualYaw)*cp];
@@ -272,41 +815,65 @@ const myYaw = () => Math.atan2(-forward[0], -forward[2]);
 const myPitch = () => Math.asin(clamp(forward[1], -1, 1));
 
 // Touch-drag aiming fallback (drag anywhere outside panel/buttons).
-let dragging = null;
+// Drag moves a target; the render loop eases the actual aim toward it
+// (tau 30 ms, wrap-aware) so finger jitter doesn't shake the crosshair.
+let dragging = null, targetYaw = 0, targetPitch = 0, lastDragStepAt = 0;
 addEventListener("pointerdown", e => {
   if (e.target.closest("#panel, button, input, #endbox")) return;
   dragging = { x: e.clientX, y: e.clientY };
 });
 addEventListener("pointermove", e => {
-  if (!dragging) return;
+  if (!dragging || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
   const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
   dragging = { x: e.clientX, y: e.clientY };
   if (useSensor) { // take over from sensor, starting from current heading
-    manualYaw = myYaw(); manualPitch = myPitch(); useSensor = false;
+    manualYaw = targetYaw = myYaw(); manualPitch = targetPitch = myPitch();
+    useSensor = false;
     els.sensorHint.textContent = "Mode bidik geser layar. Tap tombol kamera+gerak buat balik pakai sensor.";
   }
-  manualYaw -= dx * 0.005;                    // drag right = turn right (yaw decreases, Android convention)
-  manualPitch = clamp(manualPitch - dy * 0.005, -1.2, 1.2);
-  manualForward();
+  targetYaw = wrapAngle(targetYaw - dx * 0.005); // drag right = turn right (yaw decreases, Android convention)
+  targetPitch = clamp(targetPitch - dy * 0.005, -1.2, 1.2);
 });
+function stepDragSmoothing(now) {
+  if (useSensor) { lastDragStepAt = now; return; }
+  const dt = lastDragStepAt ? clamp(now - lastDragStepAt, 0, 100) : 16;
+  lastDragStepAt = now;
+  const a = 1 - Math.exp(-dt / 30);
+  manualYaw += wrapAngle(targetYaw - manualYaw) * a;
+  manualPitch += (targetPitch - manualPitch) * a;
+  manualForward();
+}
 addEventListener("pointerup", () => dragging = null);
 addEventListener("pointercancel", () => dragging = null);
 
 // ---------------------------------------------------------------- camera + sensors
+let camStream = null, orientationListening = false, enablingSensors = false, sensorCheckTimer = null;
 async function enableCameraAndMotion() {
+  if (enablingSensors) return;              // double-tap must not stack prompts/streams
+  enablingSensors = true;
   let camMsg = "", motionMsg = "";
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
       throw new Error("getUserMedia tidak tersedia (butuh HTTPS)");
+    if (camStream) camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+    camStream = null;
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false
     });
+    camStream = stream;
+    stream.getVideoTracks().forEach(t => t.addEventListener("ended", () => {
+      if (camStream === stream) {
+        camStream = null; els.cam.style.display = "none";
+        els.sensorHint.textContent = "Kamera berhenti. Tap tombol kamera+gerak buat nyalain lagi; bidik tetap bisa pakai geser layar.";
+      }
+    }));
     els.cam.srcObject = stream;
     els.cam.style.display = "block";
     camMsg = "Kamera nyala.";
   } catch (err) {
-    camMsg = "Kamera nggak bisa dibuka (" + err.name + ") — main pakai background biasa, tetap bisa nembak marker.";
+    camMsg = "Kamera nggak bisa dibuka (" + cleanText(err && err.name, "error", 40) +
+      ") — main pakai background biasa, tetap bisa nembak marker.";
   }
   try {
     if (typeof DeviceOrientationEvent !== "undefined" &&
@@ -314,15 +881,29 @@ async function enableCameraAndMotion() {
       const res = await DeviceOrientationEvent.requestPermission();
       if (res !== "granted") throw new Error("izin gerak ditolak");
     }
-    addEventListener("deviceorientation", onOrientation);
-    useSensor = true;
+    if (!orientationListening) {            // add once, however often the button is tapped
+      addEventListener("deviceorientation", onOrientation);
+      orientationListening = true;
+    }
+    useSensor = true; smoothForward = null; sensorSeen = false;
     motionMsg = "Sensor gerak aktif, putar iPad buat bidik.";
+    clearTimeout(sensorCheckTimer);
+    sensorCheckTimer = setTimeout(() => {   // permission granted but no data (desktop/no sensor)
+      if (useSensor && !sensorSeen) {
+        useSensor = false;
+        manualYaw = targetYaw = myYaw(); manualPitch = targetPitch = myPitch(); manualForward();
+        els.sensorHint.textContent = camMsg +
+          " Sensor gerak nggak ngirim data — bidik pakai geser layar.";
+      }
+    }, 2000);
   } catch (err) {
-    useSensor = false; manualForward();
-    motionMsg = "Sensor gerak nggak aktif (" + err.message + ") — bidik pakai geser layar.";
+    useSensor = false; targetYaw = manualYaw; targetPitch = manualPitch; manualForward();
+    motionMsg = "Sensor gerak nggak aktif (" + cleanText(err && err.message, "ditolak", 60) +
+      ") — bidik pakai geser layar.";
   }
   els.sensorHint.textContent = camMsg + " " + motionMsg;
   els.sensorBtn.textContent = "📷 Kamera + Gerak (tap lagi kalau belum nyala)";
+  enablingSensors = false;
 }
 els.sensorBtn.addEventListener("click", enableCameraAndMotion);
 
@@ -330,93 +911,310 @@ els.sensorBtn.addEventListener("click", enableCameraAndMotion);
 function toArena(p) { const r = rotYaw(tf.yaw, p); return [r[0]+tf.t[0], r[1]+tf.t[1], r[2]+tf.t[2]]; }
 function toLocal(p) { return rotYaw(-tf.yaw, [p[0]-tf.t[0], p[1]-tf.t[1], p[2]-tf.t[2]]); }
 
+// Own arena position: server spawn when provided, else the legacy virtual offset.
+function myArenaPos() { return spawnPosition ? spawnPosition.slice() : toArena(LOCAL_POS); }
+function applySpawn(spawn) {
+  const sp = vec3(spawn, null);
+  if (!sp) return false;
+  spawnPosition = [clamp(sp[0], -500, 500), clamp(sp[1], -50, 100), clamp(sp[2], -500, 500)];
+  tf.t = [spawnPosition[0], spawnPosition[1] - LOCAL_POS[1], spawnPosition[2]];
+  return true;
+}
 function applyArenaSync(m) {
-  // Android camera-only clients always sit at arena origin [0,1.5,0]; if the web client
-  // did the same, both markers would occupy the exact same point and no shot could ever
-  // land. So the web player takes a virtual spot 6 m in front of the host's sync
-  // direction (the direction both players pointed at during sync). The Android player
-  // sees the web marker right where they synced; the web player turns around to face
-  // the Android marker. Exception: guest-web vs host-web, where the host already took
-  // the offset spot, so the guest stays at origin.
-  const yawDelta = isHost ? 0 : wrapAngle(m.host_yaw - m.guest_yaw);
-  let desired = [-Math.sin(m.host_yaw) * 6, 1.5, -Math.cos(m.host_yaw) * 6];
-  if (opponentIsWeb && !isHost) desired = [0, 1.5, 0];
-  tf = { yaw: yawDelta, t: [desired[0], 0, desired[2]] };
+  const hostYaw = num(m.host_yaw, NaN), guestYaw = num(m.guest_yaw, NaN);
+  if (!Number.isFinite(hostYaw) || !Number.isFinite(guestYaw)) {
+    setStatus("Data sync arena dari server nggak valid, coba SYNC ARENA lagi.");
+    return;
+  }
+  // With a server spawn (FFA), position is already authoritative; sync only
+  // aligns heading. Legacy 1v1 without spawn: Android camera-only clients sit
+  // at arena origin, so the web player takes a virtual spot 6 m in front of
+  // the host sync direction (guest-web vs host-web: host took the offset,
+  // guest stays at origin).
+  const yawDelta = isHost ? 0 : wrapAngle(hostYaw - guestYaw);
+  tf.yaw = yawDelta;
+  if (spawnPosition) {
+    tf.t = [spawnPosition[0], spawnPosition[1] - LOCAL_POS[1], spawnPosition[2]];
+  } else {
+    const host = [...players.values()].find(pl => pl.role === "host");
+    const hostIsWeb = !!(host && host.name && host.name.includes("(Web)"));
+    let desired = [-Math.sin(hostYaw) * 6, 1.5, -Math.cos(hostYaw) * 6];
+    if (hostIsWeb && !isHost) desired = [0, 1.5, 0];
+    tf.t = [desired[0], 0, desired[2]];
+  }
   arenaSynced = true;
   updateButtons();
-  setStatus("Arena ke-sync! Sekarang READY berdua, terus START MATCH. Ikuti panah buat nyari marker lawan.");
+  setStatus("Arena ke-sync! Sekarang READY semua, host tap START MATCH. Ikuti panah buat nyari lawan terdekat.");
 }
 
 // ---------------------------------------------------------------- connection
 function playerName() {
-  const n = els.nameInput.value.trim() || "Adek";
-  return n.includes("(Web)") ? n : n + " (Web)";
+  const n = cleanText(els.nameInput.value, "Adek", 24) || "Adek";
+  return n.includes("(Web)") ? n.slice(0, 24) : (n + " (Web)").slice(0, 30);
 }
+const displayName = pl => cleanText(pl && pl.name, "Lawan", 32).replace(/ \(Web\)$/, "") || "Lawan";
+
+// ---------------------------------------------------------------- roster (FFA max 8)
+function notePlayer(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const id = p.id ?? p.player_id;
+  if (id === null || id === undefined || id === "") return null;
+  if (!players.has(id) && players.size >= 16) return null;   // defensive cap
+  const pl = players.get(id) || { id, name: "Lawan", health: config.max_health, score: 0,
+    ready: false, connected: true, pos: null, yaw: 0, down: false, role: null, weapon: null };
+  if (p.name !== undefined) pl.name = cleanText(p.name, pl.name, 32);
+  if (p.health !== undefined) pl.health = clampNum(p.health, 0, config.max_health, pl.health);
+  if (p.score !== undefined) pl.score = Math.round(clampNum(p.score, -999, 9999, pl.score));
+  if (p.ready !== undefined) pl.ready = !!p.ready;
+  const conn = p.connected ?? p.online;
+  if (conn !== undefined) pl.connected = !!conn;
+  const pos = vec3(p.pos ?? p.position, null);
+  if (pos) pl.pos = [clamp(pos[0], -500, 500), clamp(pos[1], -50, 100), clamp(pos[2], -500, 500)];
+  if (p.yaw !== undefined) pl.yaw = wrapAngle(num(p.yaw, pl.yaw));
+  const down = p.down ?? p.is_down;
+  if (down !== undefined) pl.down = !!down;
+  if (typeof p.role === "string") pl.role = cleanText(p.role, "", 16);
+  if (p.is_host !== undefined) pl.role = p.is_host ? "host" : (pl.role === "host" ? "guest" : pl.role);
+  const w = validWeapon(p.weapon ?? p.current_weapon ?? p.weapon_id);
+  if (w) pl.weapon = w;
+  players.set(id, pl);
+  if (id === myId && pl.role) isHost = pl.role === "host";
+  return pl;
+}
+const opponents = () => [...players.values()].filter(pl => pl.id !== myId);
+const aliveOpponents = () => opponents().filter(pl =>
+  pl.connected !== false && !pl.down && pl.health > 0 && pl.pos);
+function nearestOpponent() {
+  const me = myArenaPos();
+  let best = null, bestD = Infinity;
+  for (const pl of aliveOpponents()) {
+    const d = Math.hypot(pl.pos[0]-me[0], pl.pos[1]-me[1], pl.pos[2]-me[2]);
+    if (d < bestD) { bestD = d; best = pl; }
+  }
+  return best;
+}
+let playerListSig = "";
+function renderPlayerList() {
+  const rows = [];
+  if (roomCode) {
+    const me = players.get(myId);
+    rows.push({ id: myId, name: playerName(), ready: myReady, connected: true,
+      role: isHost ? "host" : "guest", weapon: currentWeapon, score: myScore, me: true,
+      health: myHealth });
+    for (const pl of opponents()) rows.push(Object.assign({}, pl, { me: false }));
+  }
+  const sig = rows.map(r => [r.id, r.name, r.ready, r.connected, r.role, r.weapon, r.score].join("|")).join(";");
+  if (sig === playerListSig) return;         // no DOM churn when nothing changed
+  playerListSig = sig;
+  els.playerCount.textContent = roomCode ? "(" + rows.length + "/8)" : "";
+  els.playerList.textContent = "";
+  if (!rows.length) {
+    const d = document.createElement("div"); d.className = "prow";
+    const a = document.createElement("span"); a.className = "pname"; a.textContent = "Belum masuk room";
+    const b = document.createElement("span"); b.className = "pmeta"; b.textContent = "maks 8 pemain";
+    d.append(a, b); els.playerList.appendChild(d);
+    return;
+  }
+  for (const r of rows) {
+    const d = document.createElement("div");
+    d.className = "prow" + (r.me ? " me" : "") + (r.connected === false ? " off" : "");
+    const a = document.createElement("span"); a.className = "pname";
+    a.textContent = displayName(r) + (r.me ? " (kamu)" : "") + (r.role === "host" ? " · HOST" : "");
+    const b = document.createElement("span"); b.className = "pmeta";
+    b.textContent = (r.connected === false ? "offline · " : "") +
+      (r.weapon ? WEAPONS[r.weapon].label + " · " : "") +
+      "skor " + (r.score || 0) + " · " + (r.ready ? "READY ✓" : "belum ready");
+    d.append(a, b); els.playerList.appendChild(d);
+  }
+}
+function syncReadyButton() {
+  els.readyBtn.classList.toggle("on", myReady);
+  els.readyBtn.textContent = myReady ? "READY ✓" : "READY";
+}
+
+// ---------------------------------------------------------------- weapons / loadout
+function setCurrentWeapon(w, ammo) {
+  w = validWeapon(w);
+  if (!w) return;
+  if (w !== currentWeapon) {
+    currentWeapon = w;
+    myReloading = false; reloadAnimUntil = 0;
+    els.viewmodel.classList.remove("reloading");
+    myAmmo = Number.isFinite(num(ammo, NaN)) ? clamp(Math.round(num(ammo, 0)), 0, magSize()) : magSize();
+  } else if (Number.isFinite(num(ammo, NaN))) {
+    myAmmo = clamp(Math.round(num(ammo, myAmmo)), 0, magSize());
+  }
+  syncWeaponUi(); updateAmmoHud(); updateButtons();
+}
+function selectWeapon(w) {
+  w = validWeapon(w);
+  if (!w || phase === "playing" || phase === "countdown") return;
+  selectedWeapon = w;
+  setCurrentWeapon(w);
+  myAmmo = magSize(); updateAmmoHud();
+  sfx.select();
+  if (socketOpen() && roomCode) send({ type: "select_weapon", weapon: w });
+}
+els.loadout.querySelectorAll(".chip").forEach(chip =>
+  chip.addEventListener("click", () => { ensureAudio(); selectWeapon(chip.dataset.weapon); }));
+els.roomCodeInput.addEventListener("input", () => {
+  const v = normalizeRoomCode(els.roomCodeInput.value);
+  if (els.roomCodeInput.value !== v) els.roomCodeInput.value = v;
+});
+els.nameInput.addEventListener("input", () => { playerListSig = ""; renderPlayerList(); updateHud(); });
+
+// ---------------------------------------------------------------- connection
 function connectThen(firstMessage) {
-  const url = els.serverInput.value.trim();
-  if (ws) { try { ws.close(); } catch (_) {} }
+  if (IS_DEMO) { setStatus("Mode demo — nggak nyambung server. Keluar demo buat main beneran."); return; }
+  if (connecting) return;                    // double-tap Create/Join guard
+  if (socketOpen() && roomCode) { setStatus("Udah di room " + roomCode + ". Keluar dulu kalau mau pindah."); return; }
+  const url = els.serverInput.value.trim().slice(0, 2048);
+  let parsed;
+  try { parsed = new URL(url); } catch (_) { setStatus("Alamat server nggak valid. Contoh: wss://…/ws"); return; }
+  if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+    setStatus("Alamat server harus ws:// atau wss:// ya."); return;
+  }
+  if (ws) {                                  // detach stale socket so its late
+    const old = ws; ws = null;               // onclose can never wipe the new room
+    old.onopen = old.onmessage = old.onerror = old.onclose = null;
+    try { old.close(); } catch (_) {}
+  }
+  connecting = true;
   setStatus("Nyambung ke " + url + " …");
-  ws = new WebSocket(url);
-  ws.onopen = () => { connected = true; send(firstMessage); updateButtons(); };
-  ws.onmessage = e => { try { handle(JSON.parse(e.data)); } catch (_) {} };
-  ws.onerror = () => setStatus("Koneksi error. Cek server nyala dan alamatnya bener.");
-  ws.onclose = () => {
-    const wasInRoom = !!roomCode;
-    connected = false; stopPose();
-    if (wasInRoom && phase !== "ended")
-      setStatus("Koneksi putus. Create/join room lagi ya.");
+  updateButtons();
+  let sock;
+  try { sock = new WebSocket(url); } catch (_) {
+    connecting = false; setStatus("Gagal bikin koneksi ke " + url); updateButtons(); return;
+  }
+  ws = sock;
+  clearTimeout(connectTimer);
+  connectTimer = setTimeout(() => {
+    if (ws !== sock || sock.readyState === WebSocket.OPEN) return;
+    ws = null; connecting = false; connected = false;
+    sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    setStatus("Koneksi timeout (10 detik). Cek server/alamat, coba lagi.");
+    updateButtons();
+  }, 10000);
+  sock.onopen = () => {
+    if (ws !== sock) return;
+    clearTimeout(connectTimer);
+    connecting = false; connected = true;
+    send(firstMessage); updateButtons();
+  };
+  sock.onmessage = e => {
+    if (ws !== sock) return;
+    try {
+      const m = JSON.parse(e.data);
+      if (m && typeof m === "object" && !Array.isArray(m)) handle(m);
+    } catch (_) { /* malformed server message: ignore, never crash */ }
+  };
+  sock.onerror = () => { if (ws === sock) setStatus("Koneksi error. Cek server nyala dan alamatnya bener."); };
+  sock.onclose = () => {
+    if (ws !== sock) return;                 // stale socket: ignore completely
+    clearTimeout(connectTimer);
+    const wasInRoom = !!roomCode, wasConnecting = connecting;
+    ws = null; connecting = false; connected = false;
     resetRoomState(false);
+    // No session-resume in the protocol, so honest state + manual rejoin
+    // (auto-rejoin could steal a slot / duplicate the player).
+    if (wasInRoom) setStatus("Koneksi putus. Create/join room lagi ya (kode lama mungkin udah nggak berlaku).");
+    else if (wasConnecting) setStatus("Koneksi gagal sebelum masuk room. Cek server/alamat, coba lagi.");
     updateButtons();
   };
 }
 els.createBtn.addEventListener("click", () => {
+  if (connecting || roomCode) return;
   isHost = true;
   connectThen({ type: "create_room", name: playerName() });
 });
 els.joinBtn.addEventListener("click", () => {
-  const code = els.roomCodeInput.value.trim().toUpperCase();
-  if (code.length !== 4) { setStatus("Isi kode room 4 huruf dari lawan dulu."); return; }
+  if (connecting || roomCode) return;
+  const code = normalizeRoomCode(els.roomCodeInput.value);
+  els.roomCodeInput.value = code;
+  if (code.length !== 4) { setStatus("Isi kode room 4 karakter (huruf/angka) dari host dulu."); return; }
   isHost = false;
   connectThen({ type: "join_room", room: code, name: playerName() });
 });
 els.disconnectBtn.addEventListener("click", disconnect);
 els.endLeaveBtn.addEventListener("click", disconnect);
 function disconnect() {
-  send({ type: "leave" });
-  if (ws) { try { ws.close(); } catch (_) {} }
-  ws = null; connected = false;
+  if (IS_DEMO) { location.href = location.pathname; return; }  // exit demo cleanly
+  const sock = ws; ws = null;
+  clearTimeout(connectTimer);
+  connecting = false; connected = false;
+  if (sock) {
+    sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+    if (sock.readyState === WebSocket.OPEN) {
+      try { sock.send(JSON.stringify({ type: "leave" })); } catch (_) {}
+    }
+    try { sock.close(); } catch (_) {}
+  }
   resetRoomState(true);
   setStatus("Keluar dari room. Create/join lagi kalau mau main.");
   updateButtons();
 }
+function clearCountdown() {
+  clearInterval(countdownTimer); countdownTimer = null; countdownEndsAt = 0;
+  els.countdown.style.display = "none";
+}
 function resetRoomState(showPanel) {
-  roomCode = null; myId = null; opponent = null; opponentIsWeb = false;
+  roomCode = null; myId = null; players.clear(); playerListSig = "";
+  spawnPosition = null; lootItems = []; lootTarget = null;
+  currentWeapon = selectedWeapon;
   myReady = false; arenaSynced = false; syncSent = false;
+  myAmmo = magSize(); myReloading = false; reloadAnimUntil = 0; reloadStartedAt = 0;
+  myHealth = config.max_health; prevMyHealth = myHealth;
+  myScore = 0; round = 1; timeLeftMs = config.match_duration_sec * 1000;
   phase = "lobby"; tf = { yaw: 0, t: [0,0,0] };
+  clearCountdown(); stopPose(); releaseWakeLock();
+  clearTimeout(fireCooldownTimer); clearTimeout(reloadAnimTimer);
+  clearTimeout(showHitmark._t); clearTimeout(showDamageFeedback._t); clearTimeout(showDamageFeedback._d);
+  els.viewmodel.classList.remove("reloading", "recoil");
+  els.cross.classList.remove("on-target", "on-loot");
+  els.flash.style.opacity = 0; els.hitmark.style.opacity = 0; els.dmgDir.style.opacity = 0;
+  els.pickupBtn.style.display = "none";
   els.roomBig.style.display = "none";
   els.endbox.style.display = "none";
-  els.readyBtn.classList.remove("on"); els.readyBtn.textContent = "READY";
-  stopPose();
+  syncReadyButton(); syncWeaponUi(); renderPlayerList();
   if (showPanel) els.panel.style.display = "block";
   updateHud();
 }
 
+let lastReadyAt = 0;
 els.syncBtn.addEventListener("click", () => {
-  send({ type: "sync_arena", role: isHost ? "host" : "guest", yaw: myYaw(), pos: LOCAL_POS });
+  if (!socketOpen() || !roomCode) return;
+  const now = Date.now();
+  if (now - lastSyncAt < 800) return;
+  lastSyncAt = now;
+  send({ type: "sync_arena", role: isHost ? "host" : "guest", yaw: myYaw(), pos: myArenaPos() });
   syncSent = true;
-  setStatus("Pose sync kekirim. Nunggu lawan tap SYNC ARENA juga… (pastiin berdua nunjuk titik yang sama)");
+  setStatus("Pose sync kekirim. Nunggu pemain lain tap SYNC ARENA juga… (pastiin semua nunjuk titik yang sama)");
   updateButtons();
 });
 els.readyBtn.addEventListener("click", () => {
+  if (!socketOpen() || !roomCode) return;
+  const now = Date.now();
+  if (now - lastReadyAt < 250) return;
+  lastReadyAt = now;
   myReady = !myReady;
   send({ type: "ready", value: myReady });
-  els.readyBtn.classList.toggle("on", myReady);
-  els.readyBtn.textContent = myReady ? "READY ✓" : "READY";
+  syncReadyButton(); renderPlayerList();
 });
-els.startBtn.addEventListener("click", () => send({ type: "start_match" }));
+els.startBtn.addEventListener("click", () => {
+  if (!socketOpen() || !roomCode || !isHost || phase !== "lobby") return;
+  if (players.size < 2 && opponents().length < 1) {
+    setStatus("Butuh minimal 2 pemain buat start. Tunggu yang lain join dulu."); return;
+  }
+  const now = Date.now();
+  if (now - lastStartAt < 2000) return;      // double-tap guard
+  lastStartAt = now;
+  send({ type: "start_match" });
+});
 els.rematchBtn.addEventListener("click", () => {
+  if (!socketOpen() || phase !== "ended" || opponents().length < 1) return;
   send({ type: "rematch_request" });
-  els.endDetail.textContent = "Vote rematch kekirim, nunggu lawan…";
+  els.endDetail.textContent = "Vote rematch kekirim, nunggu pemain lain…";
   els.rematchBtn.disabled = true;
 });
 els.menuBtn.addEventListener("click", () => {
@@ -426,239 +1224,742 @@ els.menuBtn.addEventListener("click", () => {
 // ---------------------------------------------------------------- pose + fire
 function startPose() {
   stopPose();
+  if (IS_DEMO) return;
   poseTimer = setInterval(() => {
-    send({ type: "pose", pos: toArena(LOCAL_POS), yaw: myYaw(), ts: Date.now() });
+    if (document.hidden) return;             // pause while tab/app hidden
+    const now = Date.now();
+    if (now - lastPoseSentAt < 90) return;   // hard cap ~11/s (Cloudflare quota)
+    const pos = myArenaPos(), yaw = wrapAngle(myYaw() + tf.yaw);
+    if (!pos.every(Number.isFinite) || !Number.isFinite(yaw)) return;
+    lastPoseSentAt = now;
+    send({ type: "pose", pos, yaw, ts: now });
   }, 100);
 }
 function stopPose() { if (poseTimer) clearInterval(poseTimer); poseTimer = null; }
 
+function playRecoil() {
+  els.viewmodel.classList.add("recoil");
+  els.muzzle.classList.add("on");
+  clearTimeout(playRecoil._t1); clearTimeout(playRecoil._t2);
+  playRecoil._t1 = setTimeout(() => els.muzzle.classList.remove("on"), 55);
+  playRecoil._t2 = setTimeout(() => els.viewmodel.classList.remove("recoil"), 80);
+}
+function startReloadAnim() {
+  const now = Date.now();
+  if (now < reloadAnimUntil - 200) return; // already animating this reload
+  reloadAnimUntil = now + reloadMs();
+  els.viewmodel.style.setProperty("--reload-ms", reloadMs() + "ms");
+  els.viewmodel.classList.remove("reloading");
+  void els.viewmodel.offsetWidth; // restart CSS animation
+  els.viewmodel.classList.add("reloading");
+  sfx.reload();
+  clearTimeout(reloadAnimTimer);
+  reloadAnimTimer = setTimeout(() => els.viewmodel.classList.remove("reloading"), reloadMs() + 60);
+}
+function requestReload() {
+  if (phase !== "playing" || myReloading || myAmmo >= magSize()) return false;
+  if (!IS_DEMO && !socketOpen()) return false;
+  myReloading = true;               // optimistic; server state confirms
+  reloadStartedAt = Date.now();
+  send({ type: "reload" });
+  startReloadAnim();
+  updateAmmoHud(); updateButtons();
+  return true;
+}
+els.reloadBtn.addEventListener("click", () => {
+  ensureAudio();
+  if (!requestReload() && phase === "playing" && !myReloading)
+    showHitmark("Magazine masih penuh", "rgba(255,255,255,.85)", "small", 500);
+});
+function dryClick() {
+  const now = Date.now();
+  if (now - lastDryClickAt < 250) return;    // click/vibrate spam guard
+  lastDryClickAt = now;
+  sfx.emptyClick();
+  if (navigator.vibrate) navigator.vibrate(15);
+}
 els.fire.addEventListener("click", () => {
   if (phase !== "playing") return;
+  ensureAudio();
+  if (myReloading) { dryClick(); return; }
+  if (myAmmo <= 0) { dryClick(); requestReload(); return; }
   const now = Date.now();
-  if (now - lastFireAt < config.fire_cooldown_ms) return;
+  if (now - lastFireAt < cooldownMs()) return;
+  const dir = rotYaw(tf.yaw, forward);
+  const me = myArenaPos();
+  const origin = [me[0] + dir[0]*0.35, me[1] + dir[1]*0.35, me[2] + dir[2]*0.35];
+  if (!dir.every(Number.isFinite) || !origin.every(Number.isFinite)) return;
+  if (!IS_DEMO && !send({ type: "fire", origin, direction: dir, ts: now })) {
+    showHitmark("Koneksi putus", "#ff8a9b", "small", 600); return;
+  }
   lastFireAt = now;
-  const originLocal = [LOCAL_POS[0] + forward[0]*0.35,
-                       LOCAL_POS[1] + forward[1]*0.35,
-                       LOCAL_POS[2] + forward[2]*0.35];
-  send({ type: "fire", origin: toArena(originLocal),
-         direction: rotYaw(tf.yaw, forward), ts: now });
+  myAmmo = Math.max(0, myAmmo - 1);          // optimistic; server state corrects
+  sfx.gunshot(currentWeapon);
+  playRecoil();
+  updateAmmoHud();
   els.fire.disabled = true;
-  setTimeout(() => { els.fire.disabled = phase !== "playing"; }, config.fire_cooldown_ms);
-  if (navigator.vibrate) navigator.vibrate(25);
+  clearTimeout(fireCooldownTimer);
+  fireCooldownTimer = setTimeout(() => {
+    els.fire.disabled = phase !== "playing" || myReloading;
+  }, cooldownMs());
+  if (navigator.vibrate) navigator.vibrate(currentWeapon === "sniper" ? 55 : 25);
+});
+
+// ---------------------------------------------------------------- loot
+const LOOT_LABEL = { medkit: "MEDKIT", ammo: "AMMO",
+  weapon_smg: "SMG", weapon_sniper: "SNIPER", weapon_pistol: "PISTOL" };
+const LOOT_ICON = { medkit: "+", ammo: "•••", weapon_smg: "SMG",
+  weapon_sniper: "SNP", weapon_pistol: "PST" };
+function sanitizeLoot(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const it of list.slice(0, 32)) {
+    if (!it || typeof it !== "object") continue;
+    const id = it.id ?? it.loot_id;
+    const type = typeof it.type === "string" ? it.type : "";
+    const pos = vec3(it.position ?? it.pos, null);
+    if (id === null || id === undefined || !pos) continue;
+    out.push({ id, type: LOOT_LABEL[type] ? type : "loot",
+      pos: [clamp(pos[0], -500, 500), clamp(pos[1], -50, 100), clamp(pos[2], -500, 500)] });
+  }
+  return out;
+}
+els.pickupBtn.addEventListener("click", () => {
+  if (phase !== "playing" || !lootTarget) return;
+  ensureAudio();
+  const now = Date.now();
+  if (lastPickupId === lootTarget.id && now - lastPickupAt < 900) return;
+  lastPickupAt = now; lastPickupId = lootTarget.id;
+  if (IS_DEMO) {                             // local-only demo feedback
+    const t = lootTarget;
+    lootItems = lootItems.filter(l => l.id !== t.id);
+    lootTarget = null;
+    sfx.pickup();
+    showHitmark("Ambil " + (LOOT_LABEL[t.type] || "LOOT") + " (demo)", "#7CFC9B", "big", 800);
+    return;
+  }
+  if (!send({ type: "pickup", loot_id: lootTarget.id }))
+    showHitmark("Koneksi putus", "#ff8a9b", "small", 600);
+  els.pickupBtn.disabled = true;             // render loop re-enables after throttle
 });
 
 // ---------------------------------------------------------------- server messages
-function noteOpponent(p) {
-  if (!p || p.id === myId) return;
-  opponent = Object.assign({}, opponent || {}, p);
-  if (p.name) opponentIsWeb = p.name.includes("(Web)");
+function enterRoom(m) {
+  const room = cleanText(m.room ?? m.room_code, "", 16);
+  const pid = m.player_id ?? m.id;
+  if (!room || pid === null || pid === undefined || pid === "") {
+    setStatus("Respons server nggak valid (room/id kosong). Coba create/join lagi.");
+    return false;
+  }
+  roomCode = room; myId = pid;
+  mergeConfig(m.config);
+  const list = Array.isArray(m.players) ? m.players : [];
+  list.forEach(notePlayer);
+  if (!players.has(myId))
+    notePlayer({ id: myId, name: playerName(), role: isHost ? "host" : "guest",
+      weapon: selectedWeapon, ready: false, connected: true });
+  // Spawn (Phase 2): explicit field wins; a self entry in the roster is the
+  // fallback. Absent both = legacy virtual-offset behaviour after sync.
+  if (!applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos)) {
+    const selfEntry = list.find(pl => pl && (pl.id ?? pl.player_id) === myId);
+    if (selfEntry) applySpawn(selfEntry.pos ?? selfEntry.position);
+  }
+  if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
+  els.roomCodeBig.textContent = roomCode;
+  els.roomBig.style.display = "block";
+  currentWeapon = selectedWeapon; myAmmo = magSize(); syncWeaponUi();
+  if (selectedWeapon !== "pistol") send({ type: "select_weapon", weapon: selectedWeapon });
+  startPose();
+  return true;
+}
+function finishCountdown() {
+  clearCountdown();
+  if (phase === "countdown") phase = "playing";
+  updateButtons();
 }
 function handle(m) {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return;
   switch (m.type) {
     case "room_created":
-      roomCode = m.room; myId = m.player_id; isHost = true;
-      if (m.config) config = m.config;
-      els.roomCodeBig.textContent = roomCode;
-      els.roomBig.style.display = "block";
-      setStatus("Room " + roomCode + " kebuat. Kasih kodenya ke lawan, suruh dia JOIN. Lawan: nunggu…");
-      startPose(); break;
-    case "joined":
-      roomCode = m.room; myId = m.player_id; isHost = m.role === "host";
-      if (m.config) config = m.config;
-      (m.players || []).forEach(noteOpponent);
-      els.roomCodeBig.textContent = roomCode;
-      els.roomBig.style.display = "block";
-      setStatus("Masuk room " + roomCode + " lawan " + (opponent ? opponent.name : "host") +
-                ". Berdua nunjuk titik yang sama, tap SYNC ARENA.");
-      startPose(); break;
-    case "player_joined":
-      noteOpponent({ id: m.player_id, name: m.name, connected: true, health: config.max_health, score: 0 });
-      setStatus(m.name + " masuk room! Berdua nunjuk titik yang sama, tap SYNC ARENA.");
+      isHost = true;
+      if (enterRoom(m))
+        setStatus("Room " + roomCode + " kebuat. Kasih kodenya ke pemain lain (maks 8), suruh JOIN. Nunggu pemain…");
       break;
-    case "player_left":
-      opponent = null;
-      if (phase === "playing" || phase === "countdown") { /* match_end follows */ }
-      else setStatus("Lawan keluar dari room.");
-      break;
-    case "ready_state":
-      if (m.player_id === myId) { myReady = m.ready; }
-      else if (opponent) {
-        opponent.ready = m.ready;
-        setStatus(opponent.name + (m.ready ? " udah READY." : " belum ready.") +
-                  (arenaSynced ? " Kalau kamu juga ready, tap START MATCH." : " Jangan lupa SYNC ARENA berdua."));
+    case "joined": {
+      if (typeof m.role === "string") isHost = m.role === "host";
+      if (enterRoom(m)) {
+        const others = opponents().map(displayName).join(", ");
+        setStatus("Masuk room " + roomCode + (others ? " bareng " + others : "") +
+          ". Semua nunjuk titik yang sama, tap SYNC ARENA, READY, host START.");
       }
       break;
-    case "arena_sync": applyArenaSync(m); break;
-    case "match_start": {
-      if (m.config) config = m.config;
-      round = m.round || round + 1;
-      phase = "countdown";
-      els.endbox.style.display = "none";
-      els.panel.style.display = "none";
-      let secs = Math.max(1, Math.round((m.starts_in_ms || 3000) / 1000));
-      els.countdown.style.display = "flex";
-      els.countdown.textContent = secs;
-      clearInterval(countdownTimer);
-      countdownTimer = setInterval(() => {
-        secs -= 1;
-        if (secs <= 0) {
-          clearInterval(countdownTimer);
-          els.countdown.style.display = "none";
-          phase = "playing";
-          updateButtons();
-        } else els.countdown.textContent = secs;
-      }, 1000);
+    }
+    case "player_joined": {
+      const pl = notePlayer({ id: m.player_id ?? m.id, name: m.name, connected: true,
+        health: config.max_health, score: 0, role: m.role, weapon: m.weapon,
+        pos: m.pos ?? m.position ?? m.spawn_position });
+      if (pl) setStatus(displayName(pl) + " masuk room! (" + players.size + "/8) SYNC ARENA + READY ya.");
       break;
     }
-    case "state":
-      timeLeftMs = m.time_left_ms;
-      (m.players || []).forEach(p => {
-        if (p.id === myId) { myScore = p.score; myHealth = p.health; }
-        else noteOpponent(p);
-      });
-      if (phase === "countdown") { /* server already playing; trust local countdown end */ }
+    case "player_left": {
+      const pid = m.player_id ?? m.id;
+      const pl = pid !== null && pid !== undefined ? players.get(pid) : null;
+      if (pl) players.delete(pid);
+      if (m.new_host_id !== undefined && m.new_host_id === myId) isHost = true;
+      if (m.host_id !== undefined && m.host_id === myId) isHost = true;
+      const name = pl ? displayName(pl) : "Seorang pemain";
+      if ((phase === "playing" || phase === "countdown") && opponents().length === 0) {
+        clearCountdown();
+        phase = "ended";
+        els.endTitle.textContent = "Lawan keluar";
+        els.endDetail.textContent = name + " keluar, match selesai. Skor kamu " + myScore + ".";
+        els.rematchBtn.disabled = true;
+        els.endbox.style.display = "block";
+      } else if (phase === "playing" || phase === "countdown") {
+        showHitmark(name + " keluar — match lanjut (" + opponents().length + " lawan tersisa)",
+          "rgba(255,255,255,.85)", "small", 1200);
+      } else {
+        setStatus(name + " keluar dari room. (" + players.size + "/8 pemain)");
+      }
       break;
-    case "hit_confirmed":
+    }
+    case "ready_state": {
+      const pid = m.player_id ?? m.id;
+      if (pid === myId) { myReady = !!m.ready; syncReadyButton(); }
+      else {
+        const pl = players.get(pid) || notePlayer({ id: pid, name: m.name });
+        if (pl) {
+          pl.ready = !!m.ready;
+          setStatus(displayName(pl) + (pl.ready ? " udah READY." : " belum ready.") +
+            (arenaSynced ? " Kalau semua ready, host tap START MATCH." : " Jangan lupa SYNC ARENA."));
+        }
+      }
+      break;
+    }
+    case "arena_sync": applyArenaSync(m); break;
+    case "match_start": {
+      mergeConfig(m.config);
+      if (Array.isArray(m.players)) m.players.forEach(notePlayer);
+      applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
+      if (Array.isArray(m.loot)) lootItems = sanitizeLoot(m.loot);
+      round = Math.round(clampNum(m.round, 1, 999, round + 1));
+      currentWeapon = validWeapon(m.weapon) || selectedWeapon;
+      myAmmo = magSize(); myReloading = false; reloadAnimUntil = 0;
+      myHealth = config.max_health; prevMyHealth = myHealth;
+      for (const pl of players.values()) { pl.health = config.max_health; pl.down = false; }
+      els.viewmodel.classList.remove("reloading", "recoil");
+      els.endbox.style.display = "none";
+      els.panel.style.display = "none";
+      syncWeaponUi();
+      const startsIn = clampNum(m.starts_in_ms, 0, 10000, 3000);
+      clearCountdown();
+      if (startsIn <= 50) {
+        phase = "playing";
+      } else {
+        phase = "countdown";
+        countdownEndsAt = Date.now() + startsIn;   // wall-clock: hidden-tab timer
+        els.countdown.style.display = "flex";      // throttling cannot stretch it
+        els.countdown.textContent = Math.ceil(startsIn / 1000);
+        countdownTimer = setInterval(() => {
+          const left = countdownEndsAt - Date.now();
+          if (left <= 0) finishCountdown();
+          else els.countdown.textContent = Math.ceil(left / 1000);
+        }, 100);
+      }
+      break;
+    }
+    case "state": {
+      if (m.time_left_ms !== undefined)
+        timeLeftMs = clampNum(m.time_left_ms, 0, 3600000, timeLeftMs);
+      if (Array.isArray(m.players)) m.players.forEach(p => {
+        const pl = notePlayer(p);
+        if (!pl || pl.id !== myId) return;
+        myScore = pl.score;
+        const w = validWeapon(p.weapon ?? p.current_weapon ?? p.weapon_id);
+        if (w && w !== currentWeapon) setCurrentWeapon(w, p.ammo);
+        else if (typeof p.ammo === "number" && Number.isFinite(p.ammo))
+          myAmmo = clamp(Math.round(p.ammo), 0, magSize());
+        if (typeof p.reloading === "boolean") {
+          if (p.reloading && !myReloading) { reloadStartedAt = Date.now(); startReloadAnim(); }
+          if (!p.reloading) reloadAnimUntil = 0;
+          myReloading = p.reloading;
+        }
+        if (p.health !== undefined) setMyHealth(p.health);
+        // Respawn moves our spawn server-side; adopt the new origin.
+        const sp = vec3(p.spawn_position, null);
+        if (sp && (!spawnPosition || Math.hypot(sp[0]-spawnPosition[0], sp[2]-spawnPosition[2]) > 0.01))
+          applySpawn(sp);
+      });
+      if ("loot" in m) lootItems = sanitizeLoot(m.loot);
+      break;
+    }
+    case "hit_confirmed": {
+      const st = weaponStats();
+      const dmg = clampNum(m.damage, 0, 2000, m.headshot ? st.headshot : st.damage);
+      const target = players.get(m.target);
+      if (target && typeof m.target_health === "number")
+        target.health = clampNum(m.target_health, 0, config.max_health, target.health);
       if (m.shooter === myId) {
-        showHitmark("✕ -" + m.damage, "#ffd166");
-        if (opponent) opponent.health = m.target_health;
+        const kill = typeof m.target_health === "number" && m.target_health <= 0;
+        showHitFeedback(dmg, !!m.headshot, kill);
       } else if (m.target === myId) {
-        myHealth = m.target_health;
-        els.flash.style.opacity = 1;
-        setTimeout(() => els.flash.style.opacity = 0, 120);
-        showHitmark("Kena! -" + m.damage, "#ff8a9b");
+        const shooter = players.get(m.shooter) || null;
+        if (typeof m.target_health === "number") setMyHealth(m.target_health, shooter);
+        else setMyHealth(myHealth - dmg, shooter);
+        showHitmark("Kena! -" + Math.round(dmg) + (m.headshot ? " HEADSHOT" : ""), "#ff8a9b", "big", 800);
         if (navigator.vibrate) navigator.vibrate(90);
       }
       break;
+    }
     case "hit_rejected": {
-      const reasons = { miss: "Meleset", cooldown: "Sabar, cooldown…",
+      const reason = cleanText(m.reason, "", 64);
+      if (reason === "empty") {
+        myAmmo = 0; updateAmmoHud(); dryClick(); requestReload(); break;
+      }
+      if (reason === "reloading") {
+        if (!myReloading) { reloadStartedAt = Date.now(); startReloadAnim(); }
+        myReloading = true; updateAmmoHud(); updateButtons(); break;
+      }
+      const reasons = { miss: "meleset", cooldown: "sabar, cooldown…",
         match_not_live: "Match belum mulai", shooter_down: "Kamu lagi down, nunggu respawn",
         target_down: "Lawan lagi down", no_opponent: "Nggak ada lawan" };
-      showHitmark(reasons[m.reason] || m.reason, "rgba(255,255,255,.85)");
+      showHitmark(reasons[reason] || reason || "ditolak", "rgba(255,255,255,.75)", "small", 420);
+      break;
+    }
+    case "pickup_result": {
+      const ok = m.success !== false && m.ok !== false && !m.error;
+      const lootId = m.loot_id ?? m.id;
+      const lootType = typeof (m.effect ?? m.loot_type) === "string" ? (m.effect ?? m.loot_type) : "";
+      if (!ok) {
+        showHitmark("Gagal ambil loot" + (m.reason ? ": " + cleanText(m.reason, "", 60) : ""),
+          "#ff8a9b", "small", 800);
+        break;
+      }
+      if (lootId !== null && lootId !== undefined)
+        lootItems = lootItems.filter(l => l.id !== lootId);
+      const w = validWeapon(m.weapon) ||
+        (lootType === "weapon_smg" ? "smg" : lootType === "weapon_sniper" ? "sniper" :
+         lootType === "weapon_pistol" ? "pistol" : null);
+      if (w) setCurrentWeapon(w, m.ammo);
+      else if (typeof m.ammo === "number") myAmmo = clamp(Math.round(m.ammo), 0, magSize());
+      if (typeof (m.hp ?? m.health) === "number") setMyHealth(m.hp ?? m.health);
+      sfx.pickup();
+      if (navigator.vibrate) navigator.vibrate(35);
+      showHitmark(w ? "Dapat " + WEAPONS[w].label + "!" :
+        lootType === "medkit" ? "Medkit kepakai, HP nambah" :
+        lootType === "ammo" ? "Ammo keisi" : "Loot keambil", "#7CFC9B", "big", 900);
+      updateAmmoHud();
       break;
     }
     case "match_end": {
+      clearCountdown();
       phase = "ended";
-      const iWon = m.winner_id === myId;
-      const draw = !m.winner_id;
-      els.endTitle.textContent = draw ? "Seri! 🤝" : (iWon ? "Kamu menang! 🏆" : "Lawan menang");
-      const scores = m.scores || {};
-      els.endDetail.textContent =
-        "Skor kamu " + (scores[myId] ?? myScore) + " — lawan " +
-        (opponent ? (scores[opponent.id] ?? opponent.score ?? 0) : 0) +
+      const scores = (m.scores && typeof m.scores === "object") ? m.scores : {};
+      for (const id in scores) {
+        const pl = players.get(id) || players.get(Number(id));
+        if (pl) pl.score = Math.round(clampNum(scores[id], -999, 9999, pl.score));
+      }
+      if (scores[myId] !== undefined) myScore = Math.round(clampNum(scores[myId], -999, 9999, myScore));
+      const winner = m.winner_id !== null && m.winner_id !== undefined
+        ? (players.get(m.winner_id) || null) : null;
+      els.endTitle.textContent = !m.winner_id ? "Seri! 🤝" :
+        m.winner_id === myId ? "Kamu menang! 🏆" :
+        (winner ? displayName(winner) : "Lawan") + " menang";
+      const lines = [...players.values()]
+        .map(pl => ({ name: pl.id === myId ? "Kamu" : displayName(pl),
+                      score: pl.id === myId ? myScore : (pl.score || 0) }))
+        .sort((a, b) => b.score - a.score)
+        .map(r => r.name + " " + r.score).join(" · ");
+      els.endDetail.textContent = (lines || ("Skor kamu " + myScore)) +
         (m.reason === "opponent_left" ? " (lawan keluar)" :
          m.reason === "time_up" ? " (waktu habis)" : "");
-      els.rematchBtn.disabled = false;
+      els.rematchBtn.disabled = opponents().length < 1 || m.reason === "opponent_left";
       els.endbox.style.display = "block";
       break;
     }
     case "rematch_state":
       if (m.reset) {
+        clearCountdown();
         phase = "lobby"; arenaSynced = false; syncSent = false; myReady = false;
-        tf = { yaw: 0, t: [0,0,0] };
-        els.readyBtn.classList.remove("on"); els.readyBtn.textContent = "READY";
+        lootItems = []; lootTarget = null;
+        currentWeapon = selectedWeapon; myAmmo = magSize(); myReloading = false;
+        myHealth = config.max_health; prevMyHealth = myHealth;
+        applySpawn(m.spawn_position ?? m.spawn ?? m.spawn_pos);
+        if (!spawnPosition) tf = { yaw: 0, t: [0,0,0] };
+        for (const pl of players.values()) { pl.ready = false; pl.health = config.max_health; pl.down = false; }
+        syncReadyButton(); syncWeaponUi();
         els.endbox.style.display = "none";
         els.panel.style.display = "block";
-        setStatus("Rematch! Nunjuk titik yang sama lagi, SYNC ARENA, READY, START.");
+        setStatus("Rematch! Pilih senjata, SYNC ARENA, READY semua, host START.");
       } else {
-        setStatus("Vote rematch: " + Object.keys(m.votes || {}).length + " pemain. Nunggu satunya…");
+        const votes = (m.votes && typeof m.votes === "object") ? Object.keys(m.votes).length : 0;
+        setStatus("Vote rematch: " + votes + " pemain. Nunggu yang lain…");
       }
       break;
     case "error":
-      setStatus("Error: " + (m.message || m.code));
+      setStatus("Error: " + cleanText(m.message ?? m.code, "tidak diketahui", 200));
       break;
     case "pong": break;
+    default: break;                            // unknown type: ignore (forward-compat)
   }
-  updateButtons(); updateHud();
+  renderPlayerList(); updateButtons(); updateHud();
 }
 let myHealth = 100;
-function showHitmark(text, color) {
+function showHitmark(text, color, cls, ms) {
   els.hitmark.textContent = text;
   els.hitmark.style.color = color;
+  els.hitmark.className = cls || "";
   els.hitmark.style.opacity = 1;
   clearTimeout(showHitmark._t);
-  showHitmark._t = setTimeout(() => els.hitmark.style.opacity = 0, 650);
+  showHitmark._t = setTimeout(() => els.hitmark.style.opacity = 0, ms || 650);
+}
+function retrigger(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+function showHitFeedback(dmg, headshot, kill) {
+  els.hitX.className = headshot ? "headshot" : (kill ? "kill" : "");
+  retrigger(els.hitX, "show");
+  els.dmgNum.textContent = kill ? "KILL! -" + dmg
+    : headshot ? "HEADSHOT -" + dmg : "-" + dmg;
+  els.dmgNum.className = kill ? "kill" : (headshot ? "headshot" : "");
+  retrigger(els.dmgNum, "show");
+  sfx.hitTick(headshot);
+  if (kill) sfx.kill();
+  if (navigator.vibrate) navigator.vibrate(headshot ? 45 : 25);
+}
+// Single entry point for own HP so hit_confirmed + state don't double-fire
+// the damage feedback: only an actual drop triggers it.
+function setMyHealth(hp, shooter) {
+  if (!Number.isFinite(num(hp, NaN))) return;
+  hp = clamp(num(hp, myHealth), 0, config.max_health);
+  const dropped = hp < prevMyHealth - 0.001;
+  myHealth = hp;
+  prevMyHealth = hp;
+  if (dropped && phase === "playing") showDamageFeedback(shooter);
+}
+function showDamageFeedback(shooter) {
+  els.flash.style.opacity = 1;
+  clearTimeout(showDamageFeedback._t);
+  showDamageFeedback._t = setTimeout(() => els.flash.style.opacity = 0, 140);
+  sfx.damageThud();
+  // Direction arc: rotate toward opponent bearing relative to current aim.
+  // dYaw < 0 means opponent is to the right (Android yaw convention), and the
+  // arc is drawn at the top, so rotation = -dYaw.
+  const src = (shooter && shooter.pos) ? shooter : nearestOpponent();
+  if (src && src.pos) {
+    const local = toLocal(src.pos);
+    const rel = [local[0]-LOCAL_POS[0], local[2]-LOCAL_POS[2]];
+    const markerYaw = Math.atan2(-rel[0], -rel[1]);
+    const dYaw = wrapAngle(markerYaw - myYaw());
+    els.dmgDir.style.transform =
+      "translate(-50%,-50%) rotate(" + (-dYaw / DEG).toFixed(1) + "deg)";
+    els.dmgDir.style.opacity = 1;
+    clearTimeout(showDamageFeedback._d);
+    showDamageFeedback._d = setTimeout(() => els.dmgDir.style.opacity = 0, 850);
+  }
 }
 
 // ---------------------------------------------------------------- UI refresh
+const loadoutChips = [...els.loadout.querySelectorAll(".chip")];
+const miniChips = [...els.miniLoadout.querySelectorAll("span")];
+let weaponUiSig = "";
+function syncWeaponUi() {
+  const sig = currentWeapon + "|" + selectedWeapon;
+  if (sig === weaponUiSig) return;
+  weaponUiSig = sig;
+  for (const w in WEAPONS) els.viewmodel.classList.toggle("weapon-" + w, w === currentWeapon);
+  els.cross.classList.toggle("scope", currentWeapon === "sniper");
+  els.weaponName.textContent = WEAPONS[currentWeapon].label;
+  loadoutChips.forEach(c => c.classList.toggle("selected", c.dataset.weapon === currentWeapon));
+  miniChips.forEach(c => c.classList.toggle("cur", c.dataset.w === currentWeapon));
+}
 function updateButtons() {
   const inRoom = !!roomCode;
-  els.createBtn.disabled = inRoom;
-  els.joinBtn.disabled = inRoom;
-  els.syncBtn.disabled = !inRoom || phase === "playing" || phase === "countdown";
-  els.readyBtn.disabled = !inRoom || phase === "playing" || phase === "countdown";
-  els.startBtn.disabled = !inRoom || !opponent || phase === "playing" || phase === "countdown";
-  els.disconnectBtn.disabled = !inRoom && !connected;
   const inGame = phase === "playing" || phase === "countdown";
+  els.createBtn.disabled = inRoom || connecting || IS_DEMO;
+  els.joinBtn.disabled = inRoom || connecting || IS_DEMO;
+  loadoutChips.forEach(c => c.disabled = inGame || connecting);
+  els.syncBtn.disabled = !inRoom || !socketOpen() || inGame;
+  els.readyBtn.disabled = !inRoom || !socketOpen() || inGame;
+  els.startBtn.disabled = !inRoom || !socketOpen() || !isHost || inGame ||
+    (players.size < 2 && opponents().length < 1);
+  els.startBtn.textContent = inRoom && !isHost ? "START (HOST)" : "START MATCH";
+  els.disconnectBtn.disabled = !inRoom && !connected && !connecting;
   els.hud.style.display = inGame ? "block" : "none";
   els.cross.style.display = inGame ? "block" : "none";
   els.fire.style.display = inGame ? "block" : "none";
-  els.fire.disabled = phase !== "playing";
+  els.fire.disabled = phase !== "playing" || myReloading;
+  els.fire.classList.toggle("reloading", myReloading);
+  els.reloadBtn.style.display = inGame ? "block" : "none";
+  els.ammoBox.style.display = inGame ? "block" : "none";
+  els.miniLoadout.style.display = inGame ? "flex" : "none";
+  if (phase !== "playing") els.pickupBtn.style.display = "none";
+  els.viewmodel.classList.toggle("ingame", inGame);
   els.menuBtn.style.display = inGame ? "block" : "none";
+  els.demoBadge.style.display = IS_DEMO ? "block" : "none";
   if (!inGame && phase !== "ended") els.panel.style.display = "block";
+  syncWeaponUi();
+  syncWakeLock();
 }
 function fmtTime(ms) {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return Math.floor(s/60) + ":" + String(s%60).padStart(2, "0");
+  const sec = Math.max(0, Math.ceil(num(ms, 0) / 1000));
+  return Math.floor(sec/60) + ":" + String(sec%60).padStart(2, "0");
 }
+let hudSig = "";
 function updateHud() {
-  els.myName.textContent = playerName().replace(" (Web)", "");
-  els.opName.textContent = opponent ? opponent.name.replace(" (Web)", "") : "Lawan";
-  els.myHpNum.textContent = myHealth;
-  els.opHpNum.textContent = opponent ? opponent.health : config.max_health;
-  els.myHpFill.style.width = clamp(myHealth / config.max_health * 100, 0, 100) + "%";
-  els.opHpFill.style.width = clamp((opponent ? opponent.health : config.max_health) /
-                                    config.max_health * 100, 0, 100) + "%";
-  els.timer.textContent = fmtTime(timeLeftMs);
-  els.roundScore.textContent = "Ronde " + round + " · " + myScore + " - " +
-                               (opponent ? (opponent.score || 0) : 0);
+  const near = nearestOpponent() || opponents()[0] || null;
+  const others = Math.max(0, opponents().length - (near ? 1 : 0));
+  const scores = [...players.values()]
+    .map(pl => ({ name: pl.id === myId ? "Kamu" : displayName(pl).slice(0, 8),
+                  score: pl.id === myId ? myScore : (pl.score || 0) }))
+    .sort((a, b) => b.score - a.score)
+    .map(r => r.name + " " + r.score).join(" · ");
+  const myNm = cleanText(els.nameInput.value, "Adek", 24) || "Adek";
+  const opNm = near ? displayName(near) + (others ? " +" + others : "") : "Lawan";
+  const myHp = Math.round(clamp(myHealth, 0, config.max_health));
+  const opHp = Math.round(clamp(near ? near.health : config.max_health, 0, config.max_health));
+  const sig = [myNm, opNm, myHp, opHp, fmtTime(timeLeftMs), round, scores, config.max_health].join("|");
+  if (sig !== hudSig) {
+    hudSig = sig;
+    els.myName.textContent = myNm;
+    els.opName.textContent = opNm;
+    els.myHpNum.textContent = myHp;
+    els.opHpNum.textContent = opHp;
+    els.myHpFill.style.width = clamp(myHp / config.max_health * 100, 0, 100) + "%";
+    els.opHpFill.style.width = clamp(opHp / config.max_health * 100, 0, 100) + "%";
+    els.timer.textContent = fmtTime(timeLeftMs);
+    els.roundScore.textContent = "Ronde " + round + (scores ? " · " + scores : "");
+  }
+  updateAmmoHud();
+}
+let ammoSig = "";
+function updateAmmoHud() {
+  const sig = [myAmmo, magSize(), myReloading, phase, currentWeapon].join("|");
+  if (sig === ammoSig) return;
+  ammoSig = sig;
+  els.ammoCur.textContent = clamp(Math.round(num(myAmmo, 0)), 0, 999);
+  els.ammoNum.className = myAmmo <= 0 ? "empty" : (myAmmo <= Math.ceil(magSize() / 4) ? "low" : "");
+  els.reloadBtn.disabled = phase !== "playing" || myReloading || myAmmo >= magSize();
+  els.reloadBtn.classList.toggle("urgent", phase === "playing" && !myReloading && myAmmo <= 0);
+  els.reloadBarWrap.style.opacity = myReloading ? 1 : 0;
+  if (!myReloading) els.reloadBar.style.width = "0%";
+  syncWeaponUi();
 }
 
-// Marker projection: bearing/pitch of opponent vs own forward (Android yaw convention:
-// yaw = atan2(-fx,-fz) decreases when turning right, so screen-x uses -tan(deltaYaw)).
-function renderMarker() {
-  requestAnimationFrame(renderMarker);
-  const show = arenaSynced && opponent && opponent.connected !== false &&
-               (phase === "playing" || phase === "countdown" || phase === "lobby");
-  if (!show) { els.marker.style.display = "none"; els.arrow.style.display = "none"; return; }
-  const oppArena = opponent.pos || [0, 1.5, 0];
-  const local = toLocal(oppArena);
+// ---------------------------------------------------------------- wake lock
+function releaseWakeLock() {
+  const wl = wakeLock; wakeLock = null;
+  if (wl) { try { const pr = wl.release(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {} }
+}
+async function syncWakeLock() {
+  const want = (phase === "playing" || phase === "countdown") &&
+    !IS_DEMO && !document.hidden && !!navigator.wakeLock;
+  if (!want) { releaseWakeLock(); return; }
+  if (wakeLock || wakeLockRequesting) return;
+  wakeLockRequesting = true;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+    if (phase !== "playing" && phase !== "countdown") releaseWakeLock();
+  } catch (_) { wakeLock = null; /* unsupported/denied: play continues without it */ }
+  wakeLockRequesting = false;
+}
+addEventListener("visibilitychange", () => {
+  if (document.hidden) { stopPose(); releaseWakeLock(); return; }
+  if (connected && roomCode) startPose();    // resume pose cleanly
+  if (phase === "countdown" && countdownEndsAt && Date.now() >= countdownEndsAt) finishCountdown();
+  if (audioCtx) ensureAudio();
+  syncWakeLock();
+});
+addEventListener("pagehide", () => { stopPose(); releaseWakeLock(); });
+
+// ---------------------------------------------------------------- markers (pooled DOM)
+function buildPools() {
+  const oppPool = [], lootPool = [];
+  for (let i = 0; i < 7; i++) {              // 8 FFA incl. self
+    const root = document.createElement("div"); root.className = "oppMarker";
+    const ring = document.createElement("div"); ring.className = "ring";
+    const tag = document.createElement("div"); tag.className = "tag";
+    const hpbar = document.createElement("div"); hpbar.className = "hpbar";
+    const hpFill = document.createElement("div"); hpbar.appendChild(hpFill);
+    root.append(ring, tag, hpbar); els.oppLayer.appendChild(root);
+    oppPool.push({ root, ring, tag, hpFill, sig: "" });
+  }
+  for (let i = 0; i < 16; i++) {
+    const root = document.createElement("div"); root.className = "lootMarker";
+    const icon = document.createElement("div"); icon.className = "licon";
+    const tag = document.createElement("div"); tag.className = "ltag";
+    root.append(icon, tag); els.lootLayer.appendChild(root);
+    lootPool.push({ root, icon, tag, sig: "" });
+  }
+  return { oppPool, lootPool };
+}
+const pools = buildPools();
+// Bearing/pitch of an arena point vs own forward (Android yaw convention:
+// yaw = atan2(-fx,-fz) decreases turning right, so screen-x uses -tan(dYaw)).
+function project(pos) {
+  const local = toLocal(pos);
   const rel = [local[0]-LOCAL_POS[0], local[1]-LOCAL_POS[1], local[2]-LOCAL_POS[2]];
-  const dist = Math.hypot(rel[0], rel[1], rel[2]) || 0.001;
+  const dist = Math.hypot(rel[0], rel[1], rel[2]);
+  if (!Number.isFinite(dist) || dist < 0.001) return null;
   const markerYaw = Math.atan2(-rel[0], -rel[2]);
   const markerPitch = Math.atan2(rel[1], Math.hypot(rel[0], rel[2]));
   const dYaw = wrapAngle(markerYaw - myYaw());
   const dPitch = markerPitch - myPitch();
-  const hfov = 62 * DEG, vfov = 40 * DEG; // approx iPad rear camera, landscape
+  const hfov = 62 * DEG, vfov = 40 * DEG;    // approx iPad rear camera, landscape
   const x = innerWidth/2 - Math.tan(dYaw) / Math.tan(hfov/2) * (innerWidth/2);
   const y = innerHeight/2 - Math.tan(dPitch) / Math.tan(vfov/2) * (innerHeight/2);
-  const onScreen = Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 + 0.15;
-  if (onScreen) {
-    const size = clamp(560 / dist, 44, 170);
-    els.markerRing.style.width = size + "px";
-    els.markerRing.style.height = size + "px";
-    els.marker.style.left = x + "px";
-    els.marker.style.top = y + "px";
-    els.marker.style.display = "block";
-    els.markerTag.textContent = (opponent.name || "Lawan").replace(" (Web)", "") +
-      " · " + dist.toFixed(0) + "m" + (opponent.down ? " · DOWN" : "");
-    els.arrow.style.display = "none";
+  const dot = clamp((rel[0]*forward[0] + rel[1]*forward[1] + rel[2]*forward[2]) / dist, -1, 1);
+  return { dist, dYaw, dPitch, x, y, hfov, vfov, angle: Math.acos(dot),
+    onScreen: Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 + 0.15 &&
+      Number.isFinite(x) && Number.isFinite(y) };
+}
+let arrowSig = "", crossSig = "";
+function renderScene(now) {
+  requestAnimationFrame(renderScene);
+  stepDragSmoothing(now || performance.now());
+  if (myReloading)
+    els.reloadBar.style.width =
+      (clamp((Date.now() - reloadStartedAt) / reloadMs(), 0, 1) * 100).toFixed(1) + "%";
+  const inMatch = phase === "playing" || phase === "countdown";
+  const showWorld = (arenaSynced || inMatch) && phase !== "ended";
+  let enemyOnTarget = false, nearestOff = null;
+  const alive = showWorld ? aliveOpponents()
+    .map(pl => ({ pl, pr: project(pl.pos) })).filter(o => o.pr)
+    .sort((a, b) => a.pr.dist - b.pr.dist) : [];
+  pools.oppPool.forEach((slot, i) => {
+    const o = alive[i];
+    if (!o) {
+      if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
+      return;
+    }
+    if (phase === "playing" && o.pr.angle <= hitTolerance()) enemyOnTarget = true;
+    if (!o.pr.onScreen) {
+      if (!nearestOff) nearestOff = o;       // alive sorted by dist: nearest first
+      if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
+      return;
+    }
+    const size = clamp((2 * targetRadius() / o.pr.dist) /
+      (2 * Math.tan(o.pr.hfov/2)) * innerWidth, 44, 260);
+    slot.ring.style.width = size + "px";
+    slot.ring.style.height = size + "px";
+    slot.root.style.left = o.pr.x + "px";
+    slot.root.style.top = o.pr.y + "px";
+    const tag = displayName(o.pl) + " · " + o.pr.dist.toFixed(0) + "m";
+    const hp = Math.round(clamp(o.pl.health / config.max_health * 100, 0, 100));
+    const sig = tag + "|" + hp;
+    if (sig !== slot.sig) {
+      slot.sig = sig;
+      slot.tag.textContent = tag;
+      slot.hpFill.style.width = hp + "%";
+    }
+    slot.root.style.display = "block";
+  });
+  // Loot markers + pickup target (crosshair within 0.18 rad, within 8 m)
+  let bestLoot = null;
+  const lootShown = (showWorld && inMatch) ? lootItems
+    .map(l => ({ l, pr: project(l.pos) })).filter(o => o.pr) : [];
+  for (const o of lootShown)
+    if (phase === "playing" && o.pr.angle <= 0.18 && o.pr.dist <= 8 &&
+        (!bestLoot || o.pr.angle < bestLoot.pr.angle)) bestLoot = o;
+  lootTarget = bestLoot ? bestLoot.l : null;
+  pools.lootPool.forEach((slot, i) => {
+    const o = lootShown[i];
+    if (!o || !o.pr.onScreen) {
+      if (slot.sig !== "off") { slot.sig = "off"; slot.root.style.display = "none"; }
+      return;
+    }
+    const scale = clamp(6 / o.pr.dist, 0.55, 1.5);
+    slot.root.style.left = o.pr.x + "px";
+    slot.root.style.top = o.pr.y + "px";
+    slot.root.style.transform = "translate(-50%,-50%) scale(" + scale.toFixed(2) + ")";
+    const isTarget = bestLoot && o.l.id === bestLoot.l.id;
+    const tag = (LOOT_LABEL[o.l.type] || "LOOT") + " · " + o.pr.dist.toFixed(0) + "m";
+    const sig = o.l.type + "|" + tag + "|" + isTarget;
+    if (sig !== slot.sig) {
+      slot.sig = sig;
+      slot.root.className = "lootMarker" + (LOOT_LABEL[o.l.type] ? " " + o.l.type : "") +
+        (isTarget ? " near" : "");
+      slot.icon.textContent = LOOT_ICON[o.l.type] || "?";
+      slot.tag.textContent = tag;
+    }
+    slot.root.style.display = "block";
+  });
+  if (lootTarget && phase === "playing") {
+    const label = "AMBIL " + (LOOT_LABEL[lootTarget.type] || "LOOT");
+    if (els.pickupBtn.textContent !== label) els.pickupBtn.textContent = label;
+    els.pickupBtn.disabled = lastPickupId === lootTarget.id &&
+      Date.now() - lastPickupAt < 900;
+    els.pickupBtn.style.display = "block";
   } else {
-    els.marker.style.display = "none";
-    let txt;
-    if (Math.abs(dYaw) > 2.4) txt = "↩ Marker di belakang, putar badan!";
-    else if (dYaw < 0) txt = "Marker di kanan ➡";
-    else txt = "⬅ Marker di kiri";
-    if (Math.abs(dYaw) <= 2.4 && dPitch > vfov/2) txt = "Marker di atas ⬆";
-    if (Math.abs(dYaw) <= 2.4 && dPitch < -vfov/2) txt = "Marker di bawah ⬇";
-    els.arrow.textContent = txt;
+    els.pickupBtn.style.display = "none";
+  }
+  const crossState = enemyOnTarget ? "enemy" : (lootTarget ? "loot" : "");
+  if (crossState !== crossSig) {
+    crossSig = crossState;
+    els.cross.classList.toggle("on-target", crossState === "enemy");
+    els.cross.classList.toggle("on-loot", crossState === "loot");
+  }
+  if (nearestOff && showWorld) {
+    const { pl, pr } = nearestOff;
+    let dir;
+    if (Math.abs(pr.dYaw) > 2.4) dir = "di belakang, putar badan! ↩";
+    else if (Math.abs(pr.dYaw) <= 2.4 && pr.dPitch > pr.vfov/2) dir = "di atas ⬆";
+    else if (Math.abs(pr.dYaw) <= 2.4 && pr.dPitch < -pr.vfov/2) dir = "di bawah ⬇";
+    else dir = pr.dYaw < 0 ? "di kanan ➡" : "⬅ di kiri";
+    const txt = displayName(pl) + " " + dir + " · " + pr.dist.toFixed(0) + "m";
+    if (txt !== arrowSig) { arrowSig = txt; els.arrow.textContent = txt; }
     els.arrow.style.display = "block";
+  } else {
+    arrowSig = "";
+    els.arrow.style.display = "none";
   }
   if (phase === "playing") updateHud();
 }
 manualForward();
-updateButtons(); updateHud();
-requestAnimationFrame(renderMarker);
+syncWeaponUi(); renderPlayerList(); updateButtons(); updateHud();
+requestAnimationFrame(renderScene);
+
+// Demo (?demo=1): fake FFA match for screenshots/design checks. No socket is
+// ever opened (send/connectThen guard on IS_DEMO), badge stays visible, and
+// Keluar reloads without the param. Extras: &weapon=smg, &fire=1, &reload=1.
+if (IS_DEMO) {
+  const q = new URLSearchParams(location.search);
+  selectedWeapon = currentWeapon = validWeapon(q.get("weapon")) || "sniper";
+  myId = "demo-me"; roomCode = "DEMO"; isHost = true; arenaSynced = true;
+  spawnPosition = [0, 1.5, 0];
+  players.clear();
+  notePlayer({ id: myId, name: playerName(), role: "host", weapon: currentWeapon,
+    health: 82, score: 2, ready: true, connected: true, pos: spawnPosition });
+  notePlayer({ id: "demo-1", name: "Bima", health: 64, score: 1, ready: true,
+    connected: true, weapon: "smg", pos: [-1.4, 1.5, -6] });
+  notePlayer({ id: "demo-2", name: "Sari", health: 88, score: 2, ready: true,
+    connected: true, weapon: "pistol", pos: [0.55, 1.55, -8.5] });
+  notePlayer({ id: "demo-3", name: "Raka", health: 37, score: 0, ready: true,
+    connected: true, weapon: "sniper", pos: [2.4, 1.5, -5.5] });
+  lootItems = sanitizeLoot([
+    { id: "loot-medkit", type: "medkit", position: [0.25, 1.05, -4] },
+    { id: "loot-ammo", type: "ammo", position: [-2.2, 0.7, -5] },
+    { id: "loot-smg", type: "weapon_smg", position: [2.0, 0.7, -6.5] }
+  ]);
+  phase = "playing"; round = 2; myScore = 2; timeLeftMs = 75400;
+  myHealth = 82; prevMyHealth = 82;
+  myAmmo = Math.max(1, magSize() - 1); myReloading = false;
+  els.panel.style.display = "none";
+  setStatus("Mode demo — nggak nyambung server.");
+  weaponUiSig = ""; ammoSig = ""; hudSig = ""; playerListSig = "";
+  syncWeaponUi(); renderPlayerList(); updateButtons(); updateHud();
+  if (q.has("fire")) setInterval(() => { if (!document.hidden) playRecoil(); }, 900);
+  if (q.has("reload")) {
+    const loop = () => { if (document.hidden) return;
+      myReloading = true; reloadStartedAt = Date.now(); reloadAnimUntil = 0;
+      startReloadAnim(); ammoSig = ""; updateAmmoHud(); updateButtons();
+      setTimeout(() => { myReloading = false; ammoSig = ""; updateAmmoHud(); updateButtons(); }, reloadMs()); };
+    loop(); setInterval(loop, reloadMs() + 700);
+  }
+}
 </script>
 </body>
 </html>

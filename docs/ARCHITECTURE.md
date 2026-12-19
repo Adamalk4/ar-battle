@@ -139,7 +139,9 @@ The server (`backend/`) is the single source of truth for:
 
 - **Health & score** — clients send `fire` *intent*, never results.
 - **Hit validation** — the server re-runs the ray-sphere test (`hit.rs`) against the
-  enemy's server-side position, with its own cooldown and range checks.
+  enemy's server-side position, with its own cooldown, magazine/reload
+  and range checks. FFA up to 8 players with server-side weapons
+  (pistol/SMG/sniper), loot, kill score and respawns (see docs/BACKEND.md).
 - **Match clock & outcome** — a per-room tick loop broadcasts `state` at 10 Hz and emits
   `match_end`.
 - **Room lifecycle** — create/join/ready/rematch/leave.

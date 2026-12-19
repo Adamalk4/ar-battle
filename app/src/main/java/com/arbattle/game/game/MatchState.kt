@@ -1,6 +1,7 @@
 package com.arbattle.game.game
 
 import com.arbattle.game.math.Vector3
+import com.arbattle.game.net.Protocol
 
 /** Phases of the match lifecycle. The server is authoritative; the client mirrors it. */
 enum class MatchPhase {
@@ -33,11 +34,24 @@ data class MatchState(
     /** True once both devices have agreed on the arena transform. */
     val isArenaSynced: Boolean = false,
     /** Set when the local player is waiting to respawn. */
-    val respawnInMs: Long = 0L
+    val respawnInMs: Long = 0L,
+    /** Full FFA roster (max 8), including the local player. */
+    val allPlayers: List<PlayerState> = listOf(localPlayer),
+    /** Loot currently on the arena floor. */
+    val loot: List<Protocol.LootItem> = emptyList(),
+    /** This player's arena spawn from the server; null on old servers. */
+    val spawnPosition: Vector3? = null
 ) {
+    /** Everyone except the local player. */
+    val opponents: List<PlayerState> get() = allPlayers.filter { it.id != localPlayer.id }
     val isLocalAlive: Boolean get() = localPlayer.health > 0 && !localPlayer.isDown
     val isMatchLive: Boolean get() = phase == MatchPhase.PLAYING
+    /** FIRE button is tappable (empty/reloading taps give feedback, not shots). */
     val canFire: Boolean get() = phase == MatchPhase.PLAYING && isLocalAlive
+
+    /** A shot can actually leave the magazine right now. */
+    val canShoot: Boolean
+        get() = canFire && localPlayer.ammo > 0 && !localPlayer.isReloading
 
     fun secondsRemaining(): Int = (timeRemainingMs / 1000L).toInt().coerceAtLeast(0)
 

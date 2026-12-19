@@ -43,8 +43,6 @@ class ArSceneRenderer(
         /** Cull distance for virtual markers, in metres. */
         private const val MARKER_CULL_DISTANCE = 40f
 
-        /** Default radius of a virtual player marker, in metres. */
-        private const val DEFAULT_MARKER_RADIUS = 0.35f
     }
 
     private val backgroundRenderer = BackgroundRenderer()
@@ -138,15 +136,15 @@ class ArSceneRenderer(
             overlayRenderer.addCameraFacingDisc(localPos, target.radius, target.color)
         }
 
-        // 5. Enemy marker.
+        // 5. Enemy markers: every living opponent (FFA), names/HP via canvas overlay.
         if (sceneModel.enemyVisible) {
-            sceneModel.enemyArenaPosition?.let { arenaPos ->
+            for (arenaPos in sceneModel.opponentArenaPositions) {
                 val localPos = transform.toLocal(arenaPos)
                 val distance = snapshot.position.distanceTo(localPos)
                 if (distance <= MARKER_CULL_DISTANCE) {
                     overlayRenderer.addCameraFacingDisc(
                         localPos,
-                        DEFAULT_MARKER_RADIUS,
+                        sceneModel.enemyMarkerRadiusM,
                         SceneModel.ENEMY_COLOR
                     )
                 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -84,7 +83,17 @@ class MultiplayerManager(
     private var poseJob: Job? = null
     private var inboundJob: Job? = null
     private var errorJob: Job? = null
-    private var joinJob: Job? = null
+    private var statusJob: Job? = null
+
+    /** True after the first successful connect of this session (rejoin logic). */
+    private var hasConnectedOnce = false
+
+    /**
+     * Paused while the activity is backgrounded so we neither spam stale poses
+     * nor keep the radio busy; the socket itself stays open for a fast resume.
+     */
+    @Volatile
+    var poseBroadcastEnabled: Boolean = true
 
     /** Deferred create/join frame, sent once the socket reaches CONNECTED. */
     private var pendingJoin: (() -> org.json.JSONObject)? = null
@@ -99,7 +108,8 @@ class MultiplayerManager(
      * @param roomCode room to join, or null/blank to create a new one.
      */
     fun connect(url: String, roomCode: String?, name: String) {
-        localPlayerName = name.ifBlank { "Player" }
+        localPlayerName = name.trim().take(24).ifBlank { "Player" }
+        hasConnectedOnce = false
         val create = roomCode.isNullOrBlank()
         _isHost.value = create
 
@@ -111,19 +121,8 @@ class MultiplayerManager(
 
         startInbound()
         client.connect(url)
-
-        // Send the join/create frame exactly once, as soon as the socket opens.
-        joinJob?.cancel()
-        joinJob = scope.launch {
-            val connected = runCatching {
-                client.connectionStatus.first { it == WebSocketClient.Status.CONNECTED }
-            }.getOrNull()
-            if (connected == null) return@launch
-            pendingJoin?.let { build ->
-                pendingJoin = null
-                client.send(build())
-            }
-        }
+        // The join/create frame is sent by the status collector in startInbound()
+        // as soon as the socket opens, and re-sent as a rejoin after a reconnect.
     }
 
     fun disconnect() {
@@ -132,8 +131,9 @@ class MultiplayerManager(
         inboundJob = null
         errorJob?.cancel()
         errorJob = null
-        joinJob?.cancel()
-        joinJob = null
+        statusJob?.cancel()
+        statusJob = null
+        hasConnectedOnce = false
         pendingJoin = null
         client.disconnect()
         _roomCode.value = null
@@ -167,6 +167,30 @@ class MultiplayerManager(
                 _messages.tryEmit("Connection error: $err")
             }
         }
+        // Join on first connect; rejoin the same room (with our player id) after
+        // an automatic reconnect, otherwise the socket would be "connected" but
+        // not actually in the room and every intent would be silently dropped.
+        statusJob?.cancel()
+        statusJob = scope.launch {
+            client.connectionStatus.collect { status ->
+                if (status != WebSocketClient.Status.CONNECTED) return@collect
+                val pending = pendingJoin
+                when {
+                    pending != null -> {
+                        pendingJoin = null
+                        client.send(pending())
+                    }
+                    hasConnectedOnce && _roomCode.value != null -> {
+                        Logx.i(SCOPE, "reconnected; rejoining room ${_roomCode.value}")
+                        _messages.tryEmit("Reconnected — rejoining room…")
+                        client.send(
+                            Protocol.joinRoom(_roomCode.value!!, localPlayerName, _playerId.value)
+                        )
+                    }
+                }
+                hasConnectedOnce = true
+            }
+        }
     }
 
     private fun handle(message: Protocol.ServerMessage) {
@@ -174,9 +198,11 @@ class MultiplayerManager(
             is Protocol.ServerMessage.RoomCreated -> {
                 _roomCode.value = message.room
                 _playerId.value = message.playerId
+                _isHost.value = true
                 matchManager.setLocalPlayer(message.playerId, localPlayerName)
                 matchManager.applyConfig(message.config)
-                matchManager.applyRoomCreated(message.room, message.playerId)
+                matchManager.applyRoomCreated(message.room, message.playerId, message.spawnPosition)
+                applySpawnTransform()
                 startPoseBroadcast()
             }
 
@@ -186,6 +212,7 @@ class MultiplayerManager(
                 _isHost.value = message.role == "host"
                 matchManager.setLocalPlayer(message.playerId, localPlayerName)
                 matchManager.applyJoined(message)
+                applySpawnTransform()
                 startPoseBroadcast()
             }
 
@@ -203,7 +230,10 @@ class MultiplayerManager(
                 )
 
             is Protocol.ServerMessage.ArenaSync -> {
-                val transform = matchManager.applyArenaSync(message, isHost = _isHost.value)
+                val synced = matchManager.applyArenaSync(message, isHost = _isHost.value)
+                // Keep the sync yaw, but anchor translation at our spawn so
+                // pose/fire origins and opponent rendering are spawn-relative.
+                val transform = spawnAnchored(synced)
                 _arenaTransform.value = transform
                 sceneModel.arenaTransform = transform
                 _messages.tryEmit("Arena synced.")
@@ -217,6 +247,8 @@ class MultiplayerManager(
                 matchManager.applyHitConfirmed(message, _playerId.value ?: "P1")
 
             is Protocol.ServerMessage.HitRejected -> matchManager.applyHitRejected(message)
+
+            is Protocol.ServerMessage.PickupResult -> matchManager.applyPickupResult(message)
 
             is Protocol.ServerMessage.MatchEnd ->
                 matchManager.applyMatchEnd(message, _playerId.value ?: "P1")
@@ -264,8 +296,35 @@ class MultiplayerManager(
         client.send(Protocol.fire(arenaOrigin, arenaDirection, System.currentTimeMillis()))
     }
 
+    /** Reload intent; the server broadcasts state on reload start and completion. */
+    fun sendReload() {
+        client.send(Protocol.reload())
+    }
+
     fun sendPickup(pickupId: String) {
         client.send(Protocol.pickup(pickupId))
+    }
+
+    /** Lobby loadout choice; mirrored locally, confirmed by server state. */
+    fun sendSelectWeapon(weaponId: String) {
+        matchManager.applyLocalWeapon(weaponId)
+        client.send(Protocol.selectWeapon(weaponId))
+    }
+
+    /**
+     * Anchors the arena transform at the server spawn: local eye (0,1.5,0)
+     * maps to spawnPosition, so broadcast pose = spawn + sensor aim offset and
+     * opponents render relative to our own spawn. No-op on old servers.
+     */
+    private fun spawnAnchored(base: ArenaTransform): ArenaTransform {
+        val spawn = matchManager.state.value.spawnPosition ?: return base
+        return ArenaTransform(base.yaw, spawn - Vector3(0f, 1.5f, 0f))
+    }
+
+    private fun applySpawnTransform() {
+        val transform = spawnAnchored(_arenaTransform.value)
+        _arenaTransform.value = transform
+        sceneModel.arenaTransform = transform
     }
 
     fun sendRematch() {
@@ -279,8 +338,10 @@ class MultiplayerManager(
         val intervalMs = 1000L / AppConfig.POSE_BROADCAST_HZ
         poseJob = scope.launch {
             while (isActive) {
-                val pose = poseSource?.localPose()
-                if (pose != null) {
+                val pose = if (poseBroadcastEnabled) poseSource?.localPose() else null
+                if (pose != null && pose.first.x.isFinite() && pose.first.y.isFinite() &&
+                    pose.first.z.isFinite() && pose.second.isFinite()
+                ) {
                     val (localPos, yaw) = pose
                     val transform = _arenaTransform.value
                     // Broadcast in arena space so the server and the other client agree.

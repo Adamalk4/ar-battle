@@ -89,6 +89,7 @@ data class ArenaTransform(val yaw: Float, val translation: Vector3) {
             atan2(m[offset + 8], m[offset + 10])
 
         fun yawDelta(a: Float, b: Float): Float {
+            if (!a.isFinite() || !b.isFinite()) return 0f
             var delta = a - b
             while (delta > kotlin.math.PI) delta -= 2f * kotlin.math.PI.toFloat()
             while (delta < -kotlin.math.PI) delta += 2f * kotlin.math.PI.toFloat()

@@ -13,8 +13,20 @@ data class GameConfig(
     /** Virtual health points each player starts with. */
     val maxHealth: Int = 100,
 
-    /** Virtual damage per confirmed hit. */
-    val damagePerHit: Int = 12,
+    /** Virtual damage per confirmed body hit (legacy name; see [bodyDamage]). */
+    val damagePerHit: Int = 18,
+
+    /** Magazine size; reloading takes [reloadMs] and is server-authoritative. */
+    val magSize: Int = 12,
+
+    /** Reload duration in milliseconds. */
+    val reloadMs: Long = 1_600L,
+
+    /** Damage for a body hit before range falloff (>12 m). */
+    val bodyDamage: Int = 18,
+
+    /** Damage for a headshot before range falloff (>12 m). */
+    val headshotDamage: Int = 36,
 
     /** Minimum interval between shots, in milliseconds. */
     val fireCooldownMs: Long = 450L,
@@ -50,7 +62,7 @@ data class GameConfig(
     val scorePerWin: Int = 500,
 
     /** Angular tolerance (radians) applied to hit validation, on top of marker radius. */
-    val hitAngularToleranceRad: Float = 0.03f,
+    val hitAngularToleranceRad: Float = 0.055f,
 
     /**
      * Safety valve: the server clamps damage so a tampered client cannot one-shot an

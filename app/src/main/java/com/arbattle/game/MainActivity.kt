@@ -15,6 +15,7 @@ import com.arbattle.game.ar.ARTrackingManager
 import com.arbattle.game.ar.ArAvailability
 import com.arbattle.game.ar.DisplayRotationHelper
 import com.arbattle.game.ar.SensorPoseTracker
+import com.arbattle.game.audio.SoundManager
 import com.arbattle.game.camera.CameraManager
 import com.arbattle.game.core.AppConfig
 import com.arbattle.game.core.Logx
@@ -69,9 +70,23 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     private lateinit var matchManager: MatchManager
     private lateinit var multiplayerManager: MultiplayerManager
     private lateinit var gameManager: GameManager
+    private lateinit var soundManager: SoundManager
+
+    /** Last seen local HP / reloading flag, for damage + reload feedback edges. */
+    private var lastLocalHealth: Int? = null
+    private var lastReloading = false
+    private var lastReloadFeedbackAtMs = 0L
+
+    /** Who shot us most recently (damage direction), and loot under crosshair. */
+    private var lastShooterId: String? = null
+    private var lastShooterAtMs = 0L
+    private var currentLootId: String? = null
 
     /** True when the ARCore GL surface is the active camera layer. */
     private var arModeEnabled = false
+
+    /** True once the camera mode was chosen (permission granted at least once). */
+    private var cameraInitialized = false
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -115,6 +130,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         // GameManager is the PoseSource; wire it now that both exist.
         multiplayerManager.poseSource = gameManager
 
+        soundManager = SoundManager(this)
         ui = UIController(binding, this)
         ui.setServerUrlDefault(AppConfig.defaultServerUrl)
         ui.showLobby()
@@ -152,13 +168,20 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
                 PermissionManager.Result.DENIED -> {
                     ui.setStatus(getString(R.string.status_camera_denied))
-                    ui.setLobbyStatus("Camera permission is required to play.")
+                    ui.setLobbyStatus(
+                        "Camera permission denied. The game needs the camera as its " +
+                            "background — tap Create/Join to be asked again."
+                    )
                 }
 
                 PermissionManager.Result.PERMANENTLY_DENIED -> {
-                    ui.setStatus("Camera permission permanently denied — open settings to allow it.")
-                    ui.setLobbyStatus("Permission denied. Tap Connect after enabling the camera in settings.")
-                    permissionManager.openAppSettings()
+                    // Do not yank the user into Settings unprompted; explain and
+                    // pick the permission up in onResume when they come back.
+                    ui.setStatus("Camera permission permanently denied.")
+                    ui.setLobbyStatus(
+                        "Camera is blocked for this app. Enable it in Android " +
+                            "Settings > Apps > AR Battle > Permissions, then return here."
+                    )
                 }
             }
         }
@@ -166,6 +189,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
     /** Decides between ARCore and CameraX once, then prepares the chosen layer. */
     private fun initializeCameraMode() {
+        cameraInitialized = true
         val availability = ArAvailability.check(this)
         Logx.i(SCOPE, "ARCore availability: $availability")
 
@@ -214,18 +238,42 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     matchManager.state.collect { state ->
-                        ui.reflectPhase(state)
-                        ui.setStartMatchEnabled(
-                            state.isArenaSynced &&
-                                state.localPlayer.isReady &&
-                                state.remotePlayer?.isReady == true
-                        )
-                        ui.setOpponentStatus(
-                            when {
-                                state.remotePlayer == null -> "Opponent: waiting…"
-                                state.remotePlayer.isReady -> "Opponent: ready"
-                                else -> "Opponent: not ready"
+                        // Damage feedback on HP drop: thud + vignette + direction.
+                        val prevHealth = lastLocalHealth
+                        if (prevHealth != null &&
+                            state.phase == MatchPhase.PLAYING &&
+                            state.localPlayer.health < prevHealth
+                        ) {
+                            soundManager.damageThud()
+                            val shooter = lastShooterId?.takeIf {
+                                System.currentTimeMillis() - lastShooterAtMs < 2_000L
                             }
+                            ui.showDamageFeedback(gameManager.opponentRelativeBearing(shooter))
+                        }
+                        lastLocalHealth = state.localPlayer.health
+
+                        // Server-driven reload start (not initiated locally just now):
+                        // play the same sound/animation as a local reload.
+                        val reloading = state.localPlayer.isReloading
+                        if (reloading && !lastReloading &&
+                            System.currentTimeMillis() - lastReloadFeedbackAtMs > 400L
+                        ) {
+                            lastReloadFeedbackAtMs = System.currentTimeMillis()
+                            soundManager.reload(state.localPlayer.weaponSpec)
+                            ui.onWeaponReloadStarted(state.localPlayer.weaponSpec.reloadMs)
+                        }
+                        lastReloading = reloading
+
+                        ui.reflectPhase(state)
+                        // Host-only Start, enabled with >=2 players. Auto-start
+                        // when everyone is ready remains server-driven.
+                        val isHost = multiplayerManager.isHost.value ||
+                            state.localPlayer.isHost
+                        ui.setStartMatchEnabled(isHost && state.allPlayers.size >= 2)
+                        val readyCount = state.allPlayers.count { it.isReady }
+                        ui.setOpponentStatus(
+                            "Players: ${state.allPlayers.size}/8 · ready $readyCount" +
+                                if (isHost) " · you are host" else ""
                         )
                     }
                 }
@@ -237,7 +285,46 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                             is MatchManager.Event.Error -> ui.setStatus(event.message)
                             is MatchManager.Event.Countdown ->
                                 ui.setStatus("Starting in ${event.secondsRemaining}…")
-                            is MatchManager.Event.HitFeedback -> Unit
+                            is MatchManager.Event.HitFeedback -> {
+                                if (event.confirmed) {
+                                    soundManager.hitmarker()
+                                    ui.showHitmarker(event.damage, event.headshot)
+                                } else {
+                                    lastShooterId = event.shooterId
+                                    lastShooterAtMs = System.currentTimeMillis()
+                                }
+                                // Being hit is handled by the HP-drop feedback.
+                            }
+                            is MatchManager.Event.PickupResult -> {
+                                if (event.ok) {
+                                    soundManager.pickup()
+                                    ui.setStatus(
+                                        event.message.ifBlank {
+                                            when (event.lootType) {
+                                                "medkit" -> "+40 HP"
+                                                "ammo" -> "AMMO PENUH"
+                                                "weapon_smg" -> "SMG!"
+                                                "weapon_sniper" -> "SNIPER!"
+                                                else -> "Picked up!"
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    ui.setStatus(
+                                        event.message.ifBlank { "Pickup gagal." }
+                                    )
+                                }
+                            }
+                            is MatchManager.Event.ShotRejected -> when (event.reason) {
+                                "empty" -> {
+                                    soundManager.emptyClick()
+                                    ui.setStatus("Magazine empty — reloading…")
+                                    requestReload()
+                                }
+                                "reloading" -> ui.setStatus("Reloading…")
+                                "cooldown" -> Unit
+                                else -> ui.setStatus("Shot rejected: ${event.reason}")
+                            }
                             MatchManager.Event.RoundEnded -> ui.showResult(matchManager.state.value)
                             MatchManager.Event.ArenaSynced ->
                                 ui.setLobbyStatus("Arena synced. Both players: press Ready.")
@@ -248,6 +335,19 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                 launch {
                     multiplayerManager.connectionStatus.collect { status ->
                         ui.setConnectionStatus(status)
+                        // Honest lobby state: never sit on "room created" while
+                        // the socket is actually down/reconnecting.
+                        if (multiplayerManager.roomCode.value != null) {
+                            when (status) {
+                                WebSocketClient.Status.RECONNECTING ->
+                                    ui.setLobbyStatus("Connection lost — reconnecting…")
+                                WebSocketClient.Status.DISCONNECTED ->
+                                    ui.setLobbyStatus(
+                                        "Disconnected from server. Tap Create/Join to reconnect."
+                                    )
+                                else -> Unit
+                            }
+                        }
                     }
                 }
 
@@ -265,7 +365,17 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                     // Lightweight upkeep loop (pickup proximity; beam pruning happens in GL).
                     while (true) {
                         gameManager.update()
-                        delay(100L)
+                        val loot = gameManager.lootAimTarget()
+                        currentLootId = loot?.id
+                        ui.setLootPrompt(loot?.label)
+                        ui.setCrosshairOnTarget(
+                            onTarget = gameManager.isAimOnOpponent(),
+                            onLoot = loot != null
+                        )
+                        ui.updateSceneOverlay(
+                            gameManager.computeProjection(binding.root.width, binding.root.height)
+                        )
+                        delay(50L)
                     }
                 }
             }
@@ -275,8 +385,63 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     // ------------------------------------------------------------------ UI listener
 
     override fun onFirePressed() {
-        if (!gameManager.fire()) {
-            ui.setStatus("Cannot fire right now.")
+        when (gameManager.fire()) {
+            GameManager.FireResult.FIRED -> {
+                soundManager.gunshot(matchManager.state.value.localPlayer.weaponSpec)
+                ui.onWeaponFired()
+            }
+            GameManager.FireResult.EMPTY -> {
+                soundManager.emptyClick()
+                ui.setStatus("Magazine empty — reloading…")
+                requestReload()
+            }
+            GameManager.FireResult.RELOADING -> ui.setStatus("Reloading…")
+            GameManager.FireResult.COOLDOWN -> Unit // 450 ms between shots
+            GameManager.FireResult.UNAVAILABLE -> ui.setStatus("Cannot fire right now.")
+        }
+    }
+
+    override fun onReloadPressed() {
+        val state = matchManager.state.value
+        when {
+            state.phase != MatchPhase.PLAYING -> ui.setStatus("Reload during the match.")
+            state.localPlayer.isReloading -> ui.setStatus("Already reloading…")
+            state.localPlayer.ammo >= state.localPlayer.weaponSpec.magSize ->
+                ui.setStatus("Magazine already full.")
+            else -> requestReload()
+        }
+    }
+
+    /**
+     * Sends the reload intent and starts local feedback immediately. The server
+     * owns the timer/ammo; its state broadcast confirms start and completion.
+     */
+    private fun requestReload() {
+        val state = matchManager.state.value
+        if (state.phase != MatchPhase.PLAYING || !state.isLocalAlive) return
+        if (state.localPlayer.isReloading) return
+        if (state.localPlayer.ammo >= state.localPlayer.weaponSpec.magSize) return
+        if (multiplayerManager.isConnected) multiplayerManager.sendReload()
+        matchManager.startLocalReload()
+        lastReloadFeedbackAtMs = System.currentTimeMillis()
+        lastReloading = true
+        soundManager.reload(state.localPlayer.weaponSpec)
+        ui.onWeaponReloadStarted(state.localPlayer.weaponSpec.reloadMs)
+        ui.setStatus("Reloading…")
+    }
+
+    override fun onWeaponSelected(weaponId: String) {
+        // Works offline too (local mirror); server confirms via state.weapon.
+        multiplayerManager.sendSelectWeapon(weaponId)
+        ui.setLobbyStatus("Loadout: ${weaponId.uppercase()}")
+    }
+
+    override fun onLootPressed() {
+        val lootId = currentLootId ?: return
+        if (multiplayerManager.isConnected) {
+            multiplayerManager.sendPickup(lootId)
+        } else {
+            ui.setStatus("Offline — loot pickup needs the server.")
         }
     }
 
@@ -288,6 +453,10 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
         val code = ui.roomCodeInput()
         if (code == null) {
             ui.setLobbyStatus("Enter a room code first.")
+            return
+        }
+        if (!code.matches(Regex("[A-Z0-9]{4,6}"))) {
+            ui.setLobbyStatus("Room codes are 4-6 letters/numbers, e.g. 7QK2.")
             return
         }
         connectToServer(createNew = false, roomCode = code)
@@ -302,10 +471,16 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     }
 
     private fun connectToServer(createNew: Boolean, roomCode: String? = null) {
+        if (!permissionManager.hasCameraPermission) {
+            // Ask again on this explicit tap (no permission loop), but still let
+            // the lobby connect so the room code can be shared meanwhile.
+            requestCameraAndInitialize()
+        }
         val url = ui.serverUrlInput().ifBlank { AppConfig.defaultServerUrl }
         val name = ui.currentPlayerName()
-        multiplayerManager.connect(url, if (createNew) null else roomCode, name)
+        // Status first, so a malformed-URL error from connect() is not overwritten.
         ui.setLobbyStatus(if (createNew) "Creating room…" else "Joining $roomCode…")
+        multiplayerManager.connect(url, if (createNew) null else roomCode, name)
     }
 
     override fun onDisconnectPressed() {
@@ -343,6 +518,15 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
             ui.setLobbyStatus("Not connected.")
             return
         }
+        val state = matchManager.state.value
+        if (!multiplayerManager.isHost.value && !state.localPlayer.isHost) {
+            ui.setLobbyStatus("Only the host can start. Press Ready instead.")
+            return
+        }
+        if (state.allPlayers.size < 2) {
+            ui.setLobbyStatus("Need at least 2 players to start.")
+            return
+        }
         multiplayerManager.startMatch()
     }
 
@@ -378,7 +562,13 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     override fun onResume() {
         super.onResume()
         displayRotationHelper.onResume()
-        startActiveCameraMode()
+        multiplayerManager.poseBroadcastEnabled = true
+        if (permissionManager.hasCameraPermission && !cameraInitialized) {
+            // Permission was granted in Settings while we were away.
+            initializeCameraMode()
+        } else {
+            startActiveCameraMode()
+        }
     }
 
     /**
@@ -423,6 +613,8 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     }
 
     override fun onPause() {
+        // Stop broadcasting a frozen pose while backgrounded; socket stays open.
+        multiplayerManager.poseBroadcastEnabled = false
         if (arModeEnabled) {
             arSessionManager.pause()
             binding.glSurfaceView.onPause()
@@ -436,9 +628,14 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
     override fun onDestroy() {
         sensorPoseTracker.stop()
+        if (arModeEnabled) {
+            binding.glSurfaceView.queueEvent { arSceneRenderer.releaseGlResources() }
+        }
+        binding.glSurfaceView.onPause()
         arSessionManager.close()
         cameraManager.release()
         multiplayerManager.shutdown()
+        soundManager.release()
         sceneModel.reset()
         super.onDestroy()
     }

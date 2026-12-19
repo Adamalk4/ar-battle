@@ -97,17 +97,42 @@ server to change rules for everyone.
 | Rule | Field | Default |
 |------|-------|---------|
 | Starting health | `max_health` | 100 |
-| Damage per hit | `damage_per_hit` | 12 |
+| Damage per hit (legacy alias of body damage) | `damage_per_hit` | 18 |
+| Body damage | `body_damage` | 18 |
+| Headshot damage | `headshot_damage` | 36 |
+| Magazine size | `mag_size` | 12 |
+| Reload time | `reload_ms` | 1600 |
 | Damage cap (anti-cheat) | `max_allowed_damage` | 50 |
 | Fire cooldown | `fire_cooldown_ms` | 450 |
 | Match duration | `match_duration_sec` | 120 |
 | Respawn | `respawn_enabled` | true |
 | Respawn delay | `respawn_delay_ms` | 2500 |
 | Weapon range | `weapon_range_m` | 25 |
-| Marker radius | `player_marker_radius_m` | 0.35 |
-| Hit aim tolerance | `hit_angular_tolerance_rad` | 0.03 |
-| Score per hit | `score_per_hit` | 100 |
-| Score per win | `score_per_win` | 500 |
+| Marker radius | `player_marker_radius_m` | 0.45 |
+| Hit aim tolerance | `hit_angular_tolerance_rad` | 0.055 |
+| Score per hit (legacy, unused: score is kills) | `score_per_hit` | 100 |
+| Score per win (legacy, unused) | `score_per_win` | 500 |
+| Max players (FFA) | `max_players` | 8 |
+
+### Weapons — `config.weapons`
+
+| Weapon | Body | Head | Cooldown | Mag | Reload | Range | Falloff from |
+|--------|------|------|----------|-----|--------|-------|--------------|
+| `pistol` | 18 | 36 | 450 ms | 12 | 1600 ms | 25 m | 12 m |
+| `smg` | 10 | 20 | 150 ms | 30 | 2000 ms | 20 m | 8 m |
+| `sniper` | 55 | 110 | 1500 ms | 5 | 2600 ms | 40 m | 30 m |
+
+Falloff is linear from full damage at the falloff start to 60% at max range.
+
+### Loot — `config.loot`
+
+| Rule | Field | Default |
+|------|-------|---------|
+| Active loot points | `count` | 4 |
+| Loot respawn | `respawn_ms` | 25000 |
+| Pickup range (horizontal) | `pickup_range_m` | 8 |
+| Pickup aim tolerance | `pickup_angle_rad` | 0.35 |
+| Medkit heal | `medkit_heal` | 40 |
 
 ---
 
