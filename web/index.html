@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>AR Battle — Web</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AR Battle">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#0b1020;
+    font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#eef2ff;
+    touch-action:none; overscroll-behavior:none; }
+  #bg { position:fixed; inset:0; background:radial-gradient(120% 120% at 50% 20%, #24356e 0%, #101a3d 45%, #070b18 100%); }
+  #cam { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; display:none; }
+  #vignette { position:fixed; inset:0; pointer-events:none;
+    background:radial-gradient(90% 90% at 50% 50%, transparent 55%, rgba(0,0,0,.45) 100%); }
+  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; background:rgba(255,60,60,.45); transition:opacity .45s; }
+  #hitmark { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); font-size:44px; font-weight:800;
+    color:#ffd166; text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; pointer-events:none; transition:opacity .3s; z-index:30; }
+
+  /* crosshair */
+  #cross { position:fixed; left:50%; top:50%; width:46px; height:46px; transform:translate(-50%,-50%);
+    pointer-events:none; z-index:20; display:none; }
+  #cross:before, #cross:after { content:""; position:absolute; background:rgba(255,255,255,.92);
+    box-shadow:0 0 6px rgba(0,0,0,.8); }
+  #cross:before { left:50%; top:0; width:2px; height:100%; transform:translateX(-50%);
+    background:linear-gradient(to bottom, #fff 0 32%, transparent 32% 68%, #fff 68% 100%); }
+  #cross:after { top:50%; left:0; height:2px; width:100%; transform:translateY(-50%);
+    background:linear-gradient(to right, #fff 0 32%, transparent 32% 68%, #fff 68% 100%); }
+  #cross .dot { position:absolute; left:50%; top:50%; width:5px; height:5px; border-radius:50%;
+    background:#ffd166; transform:translate(-50%,-50%); box-shadow:0 0 6px rgba(0,0,0,.8); }
+
+  /* opponent marker */
+  #marker { position:fixed; z-index:15; transform:translate(-50%,-50%); pointer-events:none; display:none;
+    text-align:center; }
+  #marker .ring { margin:0 auto; border:3px solid #ff5468; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,84,104,.28) 0%, rgba(255,84,104,.06) 65%, transparent 72%);
+    box-shadow:0 0 18px rgba(255,84,104,.55), inset 0 0 14px rgba(255,84,104,.35); position:relative; }
+  #marker .ring:after { content:""; position:absolute; left:50%; top:50%; width:22%; height:22%;
+    border:2px solid rgba(255,255,255,.9); border-radius:50%; transform:translate(-50%,-50%); }
+  #marker .tag { margin-top:4px; font-size:13px; font-weight:700; text-shadow:0 1px 5px #000; white-space:nowrap; }
+  #arrow { position:fixed; left:50%; top:16%; transform:translateX(-50%); z-index:21; display:none;
+    background:rgba(8,12,28,.78); border:1px solid rgba(255,255,255,.25); border-radius:999px;
+    padding:8px 16px; font-size:16px; font-weight:700; pointer-events:none; }
+
+  /* HUD */
+  #hud { position:fixed; top:0; left:0; right:0; z-index:25; display:none;
+    padding:calc(env(safe-area-inset-top) + 8px) 14px 0; pointer-events:none; }
+  .hudrow { display:flex; gap:12px; align-items:flex-start; }
+  .hpbox { flex:1; background:rgba(8,12,28,.62); border:1px solid rgba(255,255,255,.18);
+    border-radius:12px; padding:7px 10px; backdrop-filter:blur(4px); }
+  .hpbox .nm { font-size:12px; font-weight:700; letter-spacing:.4px; display:flex; justify-content:space-between; }
+  .bar { height:12px; border-radius:6px; background:rgba(255,255,255,.16); overflow:hidden; margin-top:4px; }
+  .bar > div { height:100%; width:100%; border-radius:6px; transition:width .25s; }
+  #myHpFill { background:linear-gradient(90deg,#2ee6a8,#7CFC9B); }
+  #opHpFill { background:linear-gradient(90deg,#ff5468,#ffb35c); }
+  #midbox { text-align:center; min-width:92px; background:rgba(8,12,28,.62);
+    border:1px solid rgba(255,255,255,.18); border-radius:12px; padding:6px 8px; }
+  #timer { font-size:22px; font-weight:800; line-height:1; }
+  #roundScore { font-size:11px; opacity:.85; margin-top:3px; }
+
+  /* lobby panel */
+  #panel { position:fixed; z-index:40; left:calc(env(safe-area-inset-left) + 12px); top:50%;
+    transform:translateY(-50%); width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 24px);
+    overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y;
+    background:rgba(10,15,34,.88); border:1px solid rgba(255,255,255,.16); border-radius:18px;
+    padding:16px; backdrop-filter:blur(8px); box-shadow:0 18px 50px rgba(0,0,0,.5); }
+  #panel h1 { margin:0 0 2px; font-size:26px; letter-spacing:.5px; }
+  #panel h1 .accent { color:#ffd166; }
+  .sub { font-size:13px; opacity:.82; margin-bottom:12px; line-height:1.45; }
+  label { display:block; font-size:11px; font-weight:700; letter-spacing:.8px; opacity:.75; margin:10px 0 4px; }
+  input { width:100%; padding:11px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.22);
+    background:rgba(255,255,255,.08); color:#fff; font-size:16px; outline:none; }
+  input:focus { border-color:#ffd166; }
+  #roomCodeInput { text-transform:uppercase; letter-spacing:4px; font-weight:800; text-align:center; }
+  .btnrow { display:flex; gap:8px; margin-top:10px; }
+  button { flex:1; padding:13px 10px; border-radius:12px; border:1px solid rgba(255,255,255,.2);
+    background:rgba(255,255,255,.1); color:#fff; font-size:15px; font-weight:800; cursor:pointer; }
+  button:active { transform:scale(.98); }
+  button:disabled { opacity:.38; }
+  button.primary { background:linear-gradient(135deg,#ffb35c,#ff5468); border:none; color:#1a0e12; }
+  button.good { background:linear-gradient(135deg,#2ee6a8,#38b6ff); border:none; color:#06231c; }
+  button.on { outline:2px solid #2ee6a8; }
+  #roomBig { display:none; text-align:center; margin:12px 0 2px; }
+  #roomBig .code { font-size:44px; font-weight:900; letter-spacing:8px; color:#ffd166; line-height:1.1; }
+  #roomBig .lbl { font-size:11px; letter-spacing:2px; opacity:.75; font-weight:700; }
+  #status { margin-top:12px; font-size:14px; line-height:1.5; background:rgba(255,255,255,.07);
+    border-radius:10px; padding:10px 12px; min-height:42px; }
+  .hint { font-size:12px; opacity:.72; line-height:1.5; margin-top:10px; }
+  #menuBtn { position:fixed; z-index:41; left:calc(env(safe-area-inset-left) + 12px);
+    bottom:calc(env(safe-area-inset-bottom) + 14px); flex:none; width:auto; padding:11px 18px;
+    border-radius:999px; display:none; background:rgba(8,12,28,.8); }
+
+  #fire { position:fixed; z-index:35; right:calc(env(safe-area-inset-right) + 22px);
+    bottom:calc(env(safe-area-inset-bottom) + 26px); width:118px; height:118px; border-radius:50%;
+    flex:none; font-size:21px; font-weight:900; letter-spacing:1px; color:#fff; display:none;
+    background:radial-gradient(circle at 35% 30%, #ff8a5c, #e62e4d 70%);
+    border:3px solid rgba(255,255,255,.55); box-shadow:0 12px 34px rgba(230,46,77,.5); }
+  #fire:disabled { opacity:.45; }
+  #countdown { position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center;
+    font-size:130px; font-weight:900; text-shadow:0 6px 40px rgba(0,0,0,.8); pointer-events:none; }
+  #endbox { position:fixed; z-index:45; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:min(380px, calc(100vw - 32px)); text-align:center; display:none;
+    background:rgba(10,15,34,.92); border:1px solid rgba(255,255,255,.18); border-radius:20px; padding:22px; }
+  #endbox h2 { margin:0 0 6px; font-size:32px; }
+  #rotate { position:fixed; inset:0; z-index:60; display:none; align-items:center; justify-content:center;
+    text-align:center; padding:30px; background:rgba(7,11,24,.92); font-size:20px; font-weight:700; line-height:1.6; }
+  @media (orientation:portrait) and (max-width:700px) { #rotate { display:flex; } }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<video id="cam" autoplay playsinline muted></video>
+<div id="vignette"></div>
+<div id="flash"></div>
+<div id="marker"><div class="ring" id="markerRing"></div><div class="tag" id="markerTag">Lawan</div></div>
+<div id="cross"><div class="dot"></div></div>
+<div id="hitmark">✕</div>
+<div id="arrow"></div>
+
+<div id="hud">
+  <div class="hudrow">
+    <div class="hpbox"><div class="nm"><span id="myName">Kamu</span><span id="myHpNum">100</span></div>
+      <div class="bar"><div id="myHpFill"></div></div></div>
+    <div id="midbox"><div id="timer">2:00</div><div id="roundScore">Ronde 1 · 0 - 0</div></div>
+    <div class="hpbox"><div class="nm"><span id="opName">Lawan</span><span id="opHpNum">100</span></div>
+      <div class="bar"><div id="opHpFill"></div></div></div>
+  </div>
+</div>
+
+<div id="panel">
+  <h1>AR <span class="accent">BATTLE</span></h1>
+  <div class="sub">Versi web buat iPad. Main bareng lawan di HP Android, satu room yang sama.</div>
+
+  <button id="sensorBtn" class="good" style="width:100%">📷 Aktifkan Kamera + Gerak</button>
+  <div class="hint" id="sensorHint">Tap dulu biar kamera belakang nyala dan arah iPad kebaca. Kalau ditolak, tetap bisa main pakai geser layar buat bidik.</div>
+
+  <label>NAMA KAMU</label>
+  <input id="nameInput" value="Adek" maxlength="16" autocomplete="off">
+  <label>SERVER</label>
+  <input id="serverInput" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div class="btnrow">
+    <button id="createBtn" class="primary">CREATE ROOM</button>
+  </div>
+  <label>KODE ROOM DARI LAWAN</label>
+  <input id="roomCodeInput" placeholder="ABCD" maxlength="4" autocomplete="off" autocapitalize="characters">
+  <div class="btnrow">
+    <button id="joinBtn">JOIN ROOM</button>
+  </div>
+
+  <div id="roomBig"><div class="lbl">KODE ROOM</div><div class="code" id="roomCodeBig">----</div></div>
+
+  <div class="btnrow">
+    <button id="syncBtn" disabled>SYNC ARENA</button>
+    <button id="readyBtn" disabled>READY</button>
+  </div>
+  <div class="btnrow">
+    <button id="startBtn" class="primary" disabled>START MATCH</button>
+    <button id="disconnectBtn" disabled>Keluar</button>
+  </div>
+
+  <div id="status">Belum nyambung. Create room sendiri, atau isi kode dari lawan terus JOIN.</div>
+  <div class="hint">Cara main: berdua arahin kamera ke titik yang sama (sudut tembok enak), tap <b>SYNC ARENA</b>,
+    terus <b>READY</b> berdua, lalu <b>START MATCH</b>. Ikuti panah di layar buat nyari marker lawan, bidik pakai
+    crosshair di tengah, tembak pakai tombol FIRE.<br><br>
+    Biar kayak app: di Safari tap <b>Share</b> → <b>Add to Home Screen</b>.</div>
+</div>
+
+<button id="menuBtn">☰ Menu</button>
+<button id="fire">FIRE</button>
+<div id="countdown"></div>
+
+<div id="endbox">
+  <h2 id="endTitle">Match selesai</h2>
+  <div id="endDetail" class="sub"></div>
+  <div class="btnrow">
+    <button id="rematchBtn" class="primary">REMATCH</button>
+    <button id="endLeaveBtn">Keluar</button>
+  </div>
+  <div class="hint">Rematch butuh dua-duanya tap. Habis itu sync arena lagi ya.</div>
+</div>
+
+<div id="rotate">Putar iPad-nya jadi landscape dulu ya 📱↻<br><span style="font-size:15px;opacity:.8">AR Battle mainnya menyamping.</span></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const els = {};
+["cam","panel","status","nameInput","serverInput","roomCodeInput","createBtn","joinBtn","syncBtn",
+ "readyBtn","startBtn","disconnectBtn","sensorBtn","sensorHint","roomBig","roomCodeBig","hud",
+ "myName","opName","myHpNum","opHpNum","myHpFill","opHpFill","timer","roundScore","fire","menuBtn",
+ "cross","marker","markerRing","markerTag","arrow","countdown","endbox","endTitle","endDetail",
+ "rematchBtn","endLeaveBtn","flash","hitmark"].forEach(id => els[id] = $(id));
+
+const DEG = Math.PI / 180;
+const wrapAngle = a => { while (a > Math.PI) a -= 2*Math.PI; while (a < -Math.PI) a += 2*Math.PI; return a; };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Yaw-only rotation, identical to Android Vector3.rotatedYaw.
+const rotYaw = (a, v) => { const c = Math.cos(a), s = Math.sin(a);
+  return [v[0]*c + v[2]*s, v[1], -v[0]*s + v[2]*c]; };
+
+// ---------------------------------------------------------------- state
+let ws = null, connected = false;
+let myId = null, isHost = false, roomCode = null;
+let opponent = null;              // {id,name,health,score,ready,connected,pos,yaw,down}
+let opponentIsWeb = false;
+let config = { max_health:100, damage_per_hit:12, fire_cooldown_ms:450, match_duration_sec:120 };
+let phase = "lobby";              // lobby | countdown | playing | ended
+let round = 1, timeLeftMs = 120000, myScore = 0;
+let myReady = false, arenaSynced = false, syncSent = false;
+let tf = { yaw: 0, t: [0,0,0] };  // local -> arena: rotYaw(tf.yaw, p) + tf.t
+let lastFireAt = 0, poseTimer = null, countdownTimer = null;
+
+// Own pose: fixed position like Android camera-only mode, orientation from sensors/drag.
+const LOCAL_POS = [0, 1.5, 0];
+let forward = [0, 0, -1];
+let manualYaw = 0, manualPitch = 0, useSensor = false, sensorSeen = false;
+
+els.serverInput.value =
+  (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+
+function setStatus(msg) { els.status.textContent = msg; }
+function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+
+// ---------------------------------------------------------------- orientation
+// Quaternion helpers (three.js DeviceOrientationControls convention).
+function qMul(a, b) {
+  return [a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
+          a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
+          a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
+          a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2]];
+}
+const qAxis = (x, y, z, ang) => { const s = Math.sin(ang/2);
+  return [x*s, y*s, z*s, Math.cos(ang/2)]; };
+function qRotate(q, v) {
+  const [x,y,z,w] = q;
+  const ix =  w*v[0] + y*v[2] - z*v[1], iy =  w*v[1] + z*v[0] - x*v[2],
+        iz =  w*v[2] + x*v[1] - y*v[0], iw = -x*v[0] - y*v[1] - z*v[2];
+  return [ix*w + iw*-x + iy*-z - iz*-y,
+          iy*w + iw*-y + iz*-x - ix*-z,
+          iz*w + iw*-z + ix*-y - iy*-x];
+}
+function onOrientation(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  sensorSeen = true;
+  if (!useSensor) return;
+  const alpha = e.alpha * DEG, beta = e.beta * DEG, gamma = e.gamma * DEG;
+  const orient = ((screen.orientation && screen.orientation.angle) ||
+                  (typeof window.orientation === "number" ? window.orientation : 0)) * DEG;
+  // q = qY(alpha) * qX(beta) * qZ(-gamma), then camera looks out the back (-Z device),
+  // then compensate screen rotation. Result frame: x=east-ish, y=up, z=south-ish,
+  // matching Android's arena axes (forward -Z, yaw = atan2(-fx, -fz)).
+  let q = qMul(qAxis(0,1,0,alpha), qMul(qAxis(1,0,0,beta), qAxis(0,0,1,-gamma)));
+  q = qMul(q, qAxis(1,0,0,-Math.PI/2));
+  q = qMul(q, qAxis(0,0,1,-orient));
+  const f = qRotate(q, [0,0,-1]);
+  const len = Math.hypot(f[0], f[1], f[2]) || 1;
+  forward = [f[0]/len, f[1]/len, f[2]/len];
+}
+function manualForward() {
+  const cp = Math.cos(manualPitch);
+  forward = [-Math.sin(manualYaw)*cp, Math.sin(manualPitch), -Math.cos(manualYaw)*cp];
+}
+const myYaw = () => Math.atan2(-forward[0], -forward[2]);
+const myPitch = () => Math.asin(clamp(forward[1], -1, 1));
+
+// Touch-drag aiming fallback (drag anywhere outside panel/buttons).
+let dragging = null;
+addEventListener("pointerdown", e => {
+  if (e.target.closest("#panel, button, input, #endbox")) return;
+  dragging = { x: e.clientX, y: e.clientY };
+});
+addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  dragging = { x: e.clientX, y: e.clientY };
+  if (useSensor) { // take over from sensor, starting from current heading
+    manualYaw = myYaw(); manualPitch = myPitch(); useSensor = false;
+    els.sensorHint.textContent = "Mode bidik geser layar. Tap tombol kamera+gerak buat balik pakai sensor.";
+  }
+  manualYaw -= dx * 0.005;                    // drag right = turn right (yaw decreases, Android convention)
+  manualPitch = clamp(manualPitch - dy * 0.005, -1.2, 1.2);
+  manualForward();
+});
+addEventListener("pointerup", () => dragging = null);
+addEventListener("pointercancel", () => dragging = null);
+
+// ---------------------------------------------------------------- camera + sensors
+async function enableCameraAndMotion() {
+  let camMsg = "", motionMsg = "";
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error("getUserMedia tidak tersedia (butuh HTTPS)");
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    els.cam.srcObject = stream;
+    els.cam.style.display = "block";
+    camMsg = "Kamera nyala.";
+  } catch (err) {
+    camMsg = "Kamera nggak bisa dibuka (" + err.name + ") — main pakai background biasa, tetap bisa nembak marker.";
+  }
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" &&
+        typeof DeviceOrientationEvent.requestPermission === "function") {
+      const res = await DeviceOrientationEvent.requestPermission();
+      if (res !== "granted") throw new Error("izin gerak ditolak");
+    }
+    addEventListener("deviceorientation", onOrientation);
+    useSensor = true;
+    motionMsg = "Sensor gerak aktif, putar iPad buat bidik.";
+  } catch (err) {
+    useSensor = false; manualForward();
+    motionMsg = "Sensor gerak nggak aktif (" + err.message + ") — bidik pakai geser layar.";
+  }
+  els.sensorHint.textContent = camMsg + " " + motionMsg;
+  els.sensorBtn.textContent = "📷 Kamera + Gerak (tap lagi kalau belum nyala)";
+}
+els.sensorBtn.addEventListener("click", enableCameraAndMotion);
+
+// ---------------------------------------------------------------- arena transform
+function toArena(p) { const r = rotYaw(tf.yaw, p); return [r[0]+tf.t[0], r[1]+tf.t[1], r[2]+tf.t[2]]; }
+function toLocal(p) { return rotYaw(-tf.yaw, [p[0]-tf.t[0], p[1]-tf.t[1], p[2]-tf.t[2]]); }
+
+function applyArenaSync(m) {
+  // Android camera-only clients always sit at arena origin [0,1.5,0]; if the web client
+  // did the same, both markers would occupy the exact same point and no shot could ever
+  // land. So the web player takes a virtual spot 6 m in front of the host's sync
+  // direction (the direction both players pointed at during sync). The Android player
+  // sees the web marker right where they synced; the web player turns around to face
+  // the Android marker. Exception: guest-web vs host-web, where the host already took
+  // the offset spot, so the guest stays at origin.
+  const yawDelta = isHost ? 0 : wrapAngle(m.host_yaw - m.guest_yaw);
+  let desired = [-Math.sin(m.host_yaw) * 6, 1.5, -Math.cos(m.host_yaw) * 6];
+  if (opponentIsWeb && !isHost) desired = [0, 1.5, 0];
+  tf = { yaw: yawDelta, t: [desired[0], 0, desired[2]] };
+  arenaSynced = true;
+  updateButtons();
+  setStatus("Arena ke-sync! Sekarang READY berdua, terus START MATCH. Ikuti panah buat nyari marker lawan.");
+}
+
+// ---------------------------------------------------------------- connection
+function playerName() {
+  const n = els.nameInput.value.trim() || "Adek";
+  return n.includes("(Web)") ? n : n + " (Web)";
+}
+function connectThen(firstMessage) {
+  const url = els.serverInput.value.trim();
+  if (ws) { try { ws.close(); } catch (_) {} }
+  setStatus("Nyambung ke " + url + " …");
+  ws = new WebSocket(url);
+  ws.onopen = () => { connected = true; send(firstMessage); updateButtons(); };
+  ws.onmessage = e => { try { handle(JSON.parse(e.data)); } catch (_) {} };
+  ws.onerror = () => setStatus("Koneksi error. Cek server nyala dan alamatnya bener.");
+  ws.onclose = () => {
+    const wasInRoom = !!roomCode;
+    connected = false; stopPose();
+    if (wasInRoom && phase !== "ended")
+      setStatus("Koneksi putus. Create/join room lagi ya.");
+    resetRoomState(false);
+    updateButtons();
+  };
+}
+els.createBtn.addEventListener("click", () => {
+  isHost = true;
+  connectThen({ type: "create_room", name: playerName() });
+});
+els.joinBtn.addEventListener("click", () => {
+  const code = els.roomCodeInput.value.trim().toUpperCase();
+  if (code.length !== 4) { setStatus("Isi kode room 4 huruf dari lawan dulu."); return; }
+  isHost = false;
+  connectThen({ type: "join_room", room: code, name: playerName() });
+});
+els.disconnectBtn.addEventListener("click", disconnect);
+els.endLeaveBtn.addEventListener("click", disconnect);
+function disconnect() {
+  send({ type: "leave" });
+  if (ws) { try { ws.close(); } catch (_) {} }
+  ws = null; connected = false;
+  resetRoomState(true);
+  setStatus("Keluar dari room. Create/join lagi kalau mau main.");
+  updateButtons();
+}
+function resetRoomState(showPanel) {
+  roomCode = null; myId = null; opponent = null; opponentIsWeb = false;
+  myReady = false; arenaSynced = false; syncSent = false;
+  phase = "lobby"; tf = { yaw: 0, t: [0,0,0] };
+  els.roomBig.style.display = "none";
+  els.endbox.style.display = "none";
+  els.readyBtn.classList.remove("on"); els.readyBtn.textContent = "READY";
+  stopPose();
+  if (showPanel) els.panel.style.display = "block";
+  updateHud();
+}
+
+els.syncBtn.addEventListener("click", () => {
+  send({ type: "sync_arena", role: isHost ? "host" : "guest", yaw: myYaw(), pos: LOCAL_POS });
+  syncSent = true;
+  setStatus("Pose sync kekirim. Nunggu lawan tap SYNC ARENA juga… (pastiin berdua nunjuk titik yang sama)");
+  updateButtons();
+});
+els.readyBtn.addEventListener("click", () => {
+  myReady = !myReady;
+  send({ type: "ready", value: myReady });
+  els.readyBtn.classList.toggle("on", myReady);
+  els.readyBtn.textContent = myReady ? "READY ✓" : "READY";
+});
+els.startBtn.addEventListener("click", () => send({ type: "start_match" }));
+els.rematchBtn.addEventListener("click", () => {
+  send({ type: "rematch_request" });
+  els.endDetail.textContent = "Vote rematch kekirim, nunggu lawan…";
+  els.rematchBtn.disabled = true;
+});
+els.menuBtn.addEventListener("click", () => {
+  els.panel.style.display = els.panel.style.display === "none" ? "block" : "none";
+});
+
+// ---------------------------------------------------------------- pose + fire
+function startPose() {
+  stopPose();
+  poseTimer = setInterval(() => {
+    send({ type: "pose", pos: toArena(LOCAL_POS), yaw: myYaw(), ts: Date.now() });
+  }, 100);
+}
+function stopPose() { if (poseTimer) clearInterval(poseTimer); poseTimer = null; }
+
+els.fire.addEventListener("click", () => {
+  if (phase !== "playing") return;
+  const now = Date.now();
+  if (now - lastFireAt < config.fire_cooldown_ms) return;
+  lastFireAt = now;
+  const originLocal = [LOCAL_POS[0] + forward[0]*0.35,
+                       LOCAL_POS[1] + forward[1]*0.35,
+                       LOCAL_POS[2] + forward[2]*0.35];
+  send({ type: "fire", origin: toArena(originLocal),
+         direction: rotYaw(tf.yaw, forward), ts: now });
+  els.fire.disabled = true;
+  setTimeout(() => { els.fire.disabled = phase !== "playing"; }, config.fire_cooldown_ms);
+  if (navigator.vibrate) navigator.vibrate(25);
+});
+
+// ---------------------------------------------------------------- server messages
+function noteOpponent(p) {
+  if (!p || p.id === myId) return;
+  opponent = Object.assign({}, opponent || {}, p);
+  if (p.name) opponentIsWeb = p.name.includes("(Web)");
+}
+function handle(m) {
+  switch (m.type) {
+    case "room_created":
+      roomCode = m.room; myId = m.player_id; isHost = true;
+      if (m.config) config = m.config;
+      els.roomCodeBig.textContent = roomCode;
+      els.roomBig.style.display = "block";
+      setStatus("Room " + roomCode + " kebuat. Kasih kodenya ke lawan, suruh dia JOIN. Lawan: nunggu…");
+      startPose(); break;
+    case "joined":
+      roomCode = m.room; myId = m.player_id; isHost = m.role === "host";
+      if (m.config) config = m.config;
+      (m.players || []).forEach(noteOpponent);
+      els.roomCodeBig.textContent = roomCode;
+      els.roomBig.style.display = "block";
+      setStatus("Masuk room " + roomCode + " lawan " + (opponent ? opponent.name : "host") +
+                ". Berdua nunjuk titik yang sama, tap SYNC ARENA.");
+      startPose(); break;
+    case "player_joined":
+      noteOpponent({ id: m.player_id, name: m.name, connected: true, health: config.max_health, score: 0 });
+      setStatus(m.name + " masuk room! Berdua nunjuk titik yang sama, tap SYNC ARENA.");
+      break;
+    case "player_left":
+      opponent = null;
+      if (phase === "playing" || phase === "countdown") { /* match_end follows */ }
+      else setStatus("Lawan keluar dari room.");
+      break;
+    case "ready_state":
+      if (m.player_id === myId) { myReady = m.ready; }
+      else if (opponent) {
+        opponent.ready = m.ready;
+        setStatus(opponent.name + (m.ready ? " udah READY." : " belum ready.") +
+                  (arenaSynced ? " Kalau kamu juga ready, tap START MATCH." : " Jangan lupa SYNC ARENA berdua."));
+      }
+      break;
+    case "arena_sync": applyArenaSync(m); break;
+    case "match_start": {
+      if (m.config) config = m.config;
+      round = m.round || round + 1;
+      phase = "countdown";
+      els.endbox.style.display = "none";
+      els.panel.style.display = "none";
+      let secs = Math.max(1, Math.round((m.starts_in_ms || 3000) / 1000));
+      els.countdown.style.display = "flex";
+      els.countdown.textContent = secs;
+      clearInterval(countdownTimer);
+      countdownTimer = setInterval(() => {
+        secs -= 1;
+        if (secs <= 0) {
+          clearInterval(countdownTimer);
+          els.countdown.style.display = "none";
+          phase = "playing";
+          updateButtons();
+        } else els.countdown.textContent = secs;
+      }, 1000);
+      break;
+    }
+    case "state":
+      timeLeftMs = m.time_left_ms;
+      (m.players || []).forEach(p => {
+        if (p.id === myId) { myScore = p.score; myHealth = p.health; }
+        else noteOpponent(p);
+      });
+      if (phase === "countdown") { /* server already playing; trust local countdown end */ }
+      break;
+    case "hit_confirmed":
+      if (m.shooter === myId) {
+        showHitmark("✕ -" + m.damage, "#ffd166");
+        if (opponent) opponent.health = m.target_health;
+      } else if (m.target === myId) {
+        myHealth = m.target_health;
+        els.flash.style.opacity = 1;
+        setTimeout(() => els.flash.style.opacity = 0, 120);
+        showHitmark("Kena! -" + m.damage, "#ff8a9b");
+        if (navigator.vibrate) navigator.vibrate(90);
+      }
+      break;
+    case "hit_rejected": {
+      const reasons = { miss: "Meleset", cooldown: "Sabar, cooldown…",
+        match_not_live: "Match belum mulai", shooter_down: "Kamu lagi down, nunggu respawn",
+        target_down: "Lawan lagi down", no_opponent: "Nggak ada lawan" };
+      showHitmark(reasons[m.reason] || m.reason, "rgba(255,255,255,.85)");
+      break;
+    }
+    case "match_end": {
+      phase = "ended";
+      const iWon = m.winner_id === myId;
+      const draw = !m.winner_id;
+      els.endTitle.textContent = draw ? "Seri! 🤝" : (iWon ? "Kamu menang! 🏆" : "Lawan menang");
+      const scores = m.scores || {};
+      els.endDetail.textContent =
+        "Skor kamu " + (scores[myId] ?? myScore) + " — lawan " +
+        (opponent ? (scores[opponent.id] ?? opponent.score ?? 0) : 0) +
+        (m.reason === "opponent_left" ? " (lawan keluar)" :
+         m.reason === "time_up" ? " (waktu habis)" : "");
+      els.rematchBtn.disabled = false;
+      els.endbox.style.display = "block";
+      break;
+    }
+    case "rematch_state":
+      if (m.reset) {
+        phase = "lobby"; arenaSynced = false; syncSent = false; myReady = false;
+        tf = { yaw: 0, t: [0,0,0] };
+        els.readyBtn.classList.remove("on"); els.readyBtn.textContent = "READY";
+        els.endbox.style.display = "none";
+        els.panel.style.display = "block";
+        setStatus("Rematch! Nunjuk titik yang sama lagi, SYNC ARENA, READY, START.");
+      } else {
+        setStatus("Vote rematch: " + Object.keys(m.votes || {}).length + " pemain. Nunggu satunya…");
+      }
+      break;
+    case "error":
+      setStatus("Error: " + (m.message || m.code));
+      break;
+    case "pong": break;
+  }
+  updateButtons(); updateHud();
+}
+let myHealth = 100;
+function showHitmark(text, color) {
+  els.hitmark.textContent = text;
+  els.hitmark.style.color = color;
+  els.hitmark.style.opacity = 1;
+  clearTimeout(showHitmark._t);
+  showHitmark._t = setTimeout(() => els.hitmark.style.opacity = 0, 650);
+}
+
+// ---------------------------------------------------------------- UI refresh
+function updateButtons() {
+  const inRoom = !!roomCode;
+  els.createBtn.disabled = inRoom;
+  els.joinBtn.disabled = inRoom;
+  els.syncBtn.disabled = !inRoom || phase === "playing" || phase === "countdown";
+  els.readyBtn.disabled = !inRoom || phase === "playing" || phase === "countdown";
+  els.startBtn.disabled = !inRoom || !opponent || phase === "playing" || phase === "countdown";
+  els.disconnectBtn.disabled = !inRoom && !connected;
+  const inGame = phase === "playing" || phase === "countdown";
+  els.hud.style.display = inGame ? "block" : "none";
+  els.cross.style.display = inGame ? "block" : "none";
+  els.fire.style.display = inGame ? "block" : "none";
+  els.fire.disabled = phase !== "playing";
+  els.menuBtn.style.display = inGame ? "block" : "none";
+  if (!inGame && phase !== "ended") els.panel.style.display = "block";
+}
+function fmtTime(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(s/60) + ":" + String(s%60).padStart(2, "0");
+}
+function updateHud() {
+  els.myName.textContent = playerName().replace(" (Web)", "");
+  els.opName.textContent = opponent ? opponent.name.replace(" (Web)", "") : "Lawan";
+  els.myHpNum.textContent = myHealth;
+  els.opHpNum.textContent = opponent ? opponent.health : config.max_health;
+  els.myHpFill.style.width = clamp(myHealth / config.max_health * 100, 0, 100) + "%";
+  els.opHpFill.style.width = clamp((opponent ? opponent.health : config.max_health) /
+                                    config.max_health * 100, 0, 100) + "%";
+  els.timer.textContent = fmtTime(timeLeftMs);
+  els.roundScore.textContent = "Ronde " + round + " · " + myScore + " - " +
+                               (opponent ? (opponent.score || 0) : 0);
+}
+
+// Marker projection: bearing/pitch of opponent vs own forward (Android yaw convention:
+// yaw = atan2(-fx,-fz) decreases when turning right, so screen-x uses -tan(deltaYaw)).
+function renderMarker() {
+  requestAnimationFrame(renderMarker);
+  const show = arenaSynced && opponent && opponent.connected !== false &&
+               (phase === "playing" || phase === "countdown" || phase === "lobby");
+  if (!show) { els.marker.style.display = "none"; els.arrow.style.display = "none"; return; }
+  const oppArena = opponent.pos || [0, 1.5, 0];
+  const local = toLocal(oppArena);
+  const rel = [local[0]-LOCAL_POS[0], local[1]-LOCAL_POS[1], local[2]-LOCAL_POS[2]];
+  const dist = Math.hypot(rel[0], rel[1], rel[2]) || 0.001;
+  const markerYaw = Math.atan2(-rel[0], -rel[2]);
+  const markerPitch = Math.atan2(rel[1], Math.hypot(rel[0], rel[2]));
+  const dYaw = wrapAngle(markerYaw - myYaw());
+  const dPitch = markerPitch - myPitch();
+  const hfov = 62 * DEG, vfov = 40 * DEG; // approx iPad rear camera, landscape
+  const x = innerWidth/2 - Math.tan(dYaw) / Math.tan(hfov/2) * (innerWidth/2);
+  const y = innerHeight/2 - Math.tan(dPitch) / Math.tan(vfov/2) * (innerHeight/2);
+  const onScreen = Math.abs(dYaw) < hfov/2 && Math.abs(dPitch) < vfov/2 + 0.15;
+  if (onScreen) {
+    const size = clamp(560 / dist, 44, 170);
+    els.markerRing.style.width = size + "px";
+    els.markerRing.style.height = size + "px";
+    els.marker.style.left = x + "px";
+    els.marker.style.top = y + "px";
+    els.marker.style.display = "block";
+    els.markerTag.textContent = (opponent.name || "Lawan").replace(" (Web)", "") +
+      " · " + dist.toFixed(0) + "m" + (opponent.down ? " · DOWN" : "");
+    els.arrow.style.display = "none";
+  } else {
+    els.marker.style.display = "none";
+    let txt;
+    if (Math.abs(dYaw) > 2.4) txt = "↩ Marker di belakang, putar badan!";
+    else if (dYaw < 0) txt = "Marker di kanan ➡";
+    else txt = "⬅ Marker di kiri";
+    if (Math.abs(dYaw) <= 2.4 && dPitch > vfov/2) txt = "Marker di atas ⬆";
+    if (Math.abs(dYaw) <= 2.4 && dPitch < -vfov/2) txt = "Marker di bawah ⬇";
+    els.arrow.textContent = txt;
+    els.arrow.style.display = "block";
+  }
+  if (phase === "playing") updateHud();
+}
+manualForward();
+updateButtons(); updateHud();
+requestAnimationFrame(renderMarker);
+</script>
+</body>
+</html>

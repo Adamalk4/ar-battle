@@ -141,6 +141,10 @@ class UIController(
             binding.roomCodeText.text = ""
         } else {
             binding.roomCodeText.text = "ROOM: $code"
+            // Room code/status sit below the fold on short landscape screens; bring them into view.
+            binding.lobbyPanel.post {
+                binding.lobbyPanel.smoothScrollTo(0, binding.roomCodeText.top)
+            }
         }
     }
 

@@ -35,10 +35,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Default endpoint. On an emulator 10.0.2.2 maps to the host machine's localhost.
+        // For physical device on same LAN, use PC's LAN IP (e.g., 192.168.100.14).
         buildConfigField(
             "String",
             "DEFAULT_SERVER_URL",
-            "\"${localProp("arbattle.serverUrl", "ws://10.0.2.2:9001/ws")}\""
+            "\"${localProp("arbattle.serverUrl", "ws://192.168.100.14:9001/ws")}\""
         )
         // Pose broadcast rate (Hz) and AR session tuning knobs live in code (AppConfig);
         // this flag keeps the build reproducible for devices without ARCore.

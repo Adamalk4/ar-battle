@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -67,10 +68,43 @@ class WebSocketClient(private val scope: CoroutineScope) {
     val isConnected: Boolean get() = status.value == Status.CONNECTED
 
     fun connect(targetUrl: String) {
-        url = targetUrl
+        val trimmed = targetUrl.trim()
+        val normalized = when {
+            trimmed.isEmpty() -> AppConfig.defaultServerUrl
+            trimmed.startsWith("ws://", ignoreCase = true) -> "ws://" + trimmed.substring(5)
+            trimmed.startsWith("wss://", ignoreCase = true) -> "wss://" + trimmed.substring(6)
+            else -> "ws://$trimmed"
+        }
+
+        // Validate via OkHttp's HTTP URL parser so malformed input never crashes the UI thread.
+        val httpEquivalent = if (normalized.startsWith("wss://")) {
+            "https://" + normalized.removePrefix("wss://")
+        } else {
+            "http://" + normalized.removePrefix("ws://")
+        }
+        val parsed = httpEquivalent.toHttpUrlOrNull()
+        // Require a real host: "12345" parses as a hostname in OkHttp but is not a
+        // server. Accept localhost or anything with a dot (LAN IP / domain).
+        val hostOk = parsed != null &&
+            (parsed.host == "localhost" || parsed.host.contains('.'))
+        val finalUrl = if (hostOk) {
+            normalized
+        } else {
+            Logx.w("WS", "invalid server url '$trimmed', falling back to default")
+            _errors.tryEmit("Invalid server URL '$trimmed', using ${AppConfig.defaultServerUrl}")
+            AppConfig.defaultServerUrl
+        }
+
+        // Tear down any previous/in-flight socket so retries or URL changes take effect at once.
+        reconnectJob?.cancel()
+        reconnectJob = null
+        webSocket?.cancel()
+        webSocket = null
+        status.value = Status.DISCONNECTED
+
+        url = finalUrl
         intentionallyClosed = false
         reconnectAttempts = 0
-        reconnectJob?.cancel()
         openSocket()
     }
 
@@ -78,10 +112,16 @@ class WebSocketClient(private val scope: CoroutineScope) {
         val target = url ?: return
         if (status.value == Status.CONNECTING || status.value == Status.CONNECTED) return
 
+        val request = runCatching { Request.Builder().url(target).build() }.getOrElse { err ->
+            Logx.e("WS", "bad request url: $target", err)
+            _errors.tryEmit(err.message ?: "Invalid server URL")
+            status.value = Status.DISCONNECTED
+            return
+        }
+
         status.value = if (reconnectAttempts == 0) Status.CONNECTING else Status.RECONNECTING
         Logx.d("WS", "connecting to $target (attempt ${reconnectAttempts + 1})")
 
-        val request = Request.Builder().url(target).build()
         webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 reconnectAttempts = 0

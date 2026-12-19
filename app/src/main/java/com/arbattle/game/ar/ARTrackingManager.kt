@@ -128,6 +128,23 @@ class ARTrackingManager {
     /** Thread-safe copy of the latest pose. */
     fun currentSnapshot(): PoseSnapshot = synchronized(lock) { snapshot }
 
+    /**
+     * Publishes an orientation-only pose when running in camera-only mode (without ARCore).
+     * Keeps a fixed nominal eye height so arena sync and firing work smoothly.
+     */
+    fun onCameraOnlyPoseUpdated(forward: Vector3, yaw: Float) {
+        hasTrackedOnce = true
+        val next = PoseSnapshot(
+            position = Vector3(0f, 1.5f, 0f),
+            forward = forward.normalized(),
+            yaw = yaw,
+            trackingState = TrackingState.TRACKING,
+            failureReason = null,
+            timestampNanos = System.nanoTime()
+        )
+        synchronized(lock) { snapshot = next }
+    }
+
     // ------------------------------------------------------------------ anchors
 
     /**

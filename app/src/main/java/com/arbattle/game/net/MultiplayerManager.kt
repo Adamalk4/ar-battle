@@ -83,6 +83,7 @@ class MultiplayerManager(
 
     private var poseJob: Job? = null
     private var inboundJob: Job? = null
+    private var errorJob: Job? = null
     private var joinJob: Job? = null
 
     /** Deferred create/join frame, sent once the socket reaches CONNECTED. */
@@ -129,6 +130,8 @@ class MultiplayerManager(
         stopPoseBroadcast()
         inboundJob?.cancel()
         inboundJob = null
+        errorJob?.cancel()
+        errorJob = null
         joinJob?.cancel()
         joinJob = null
         pendingJoin = null
@@ -156,6 +159,12 @@ class MultiplayerManager(
                     return@collect
                 }
                 handle(message)
+            }
+        }
+        errorJob?.cancel()
+        errorJob = scope.launch {
+            client.errors.collect { err ->
+                _messages.tryEmit("Connection error: $err")
             }
         }
     }

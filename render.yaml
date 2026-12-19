@@ -1,0 +1,17 @@
+# Render Blueprint — AR Battle server (free tier).
+# Deploy: Render dashboard -> New -> Blueprint -> connect the GitHub repo.
+# Full walkthrough: docs/RENDER-DEPLOY.md
+services:
+  - type: web
+    name: ar-battle-server
+    runtime: docker
+    region: singapore
+    plan: free
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: RUST_LOG
+        value: ar_battle_server=info

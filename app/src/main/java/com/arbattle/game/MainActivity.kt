@@ -14,6 +14,7 @@ import com.arbattle.game.ar.ARSessionManager
 import com.arbattle.game.ar.ARTrackingManager
 import com.arbattle.game.ar.ArAvailability
 import com.arbattle.game.ar.DisplayRotationHelper
+import com.arbattle.game.ar.SensorPoseTracker
 import com.arbattle.game.camera.CameraManager
 import com.arbattle.game.core.AppConfig
 import com.arbattle.game.core.Logx
@@ -59,6 +60,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     private lateinit var cameraManager: CameraManager
     private lateinit var arSessionManager: ARSessionManager
     private lateinit var trackingManager: ARTrackingManager
+    private lateinit var sensorPoseTracker: SensorPoseTracker
     private lateinit var displayRotationHelper: DisplayRotationHelper
     private lateinit var sceneModel: SceneModel
     private lateinit var arSceneRenderer: ArSceneRenderer
@@ -83,6 +85,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
         displayRotationHelper = DisplayRotationHelper(this)
         trackingManager = ARTrackingManager()
+        sensorPoseTracker = SensorPoseTracker(this, trackingManager)
         sceneModel = SceneModel()
 
         cameraManager = CameraManager(this, binding.cameraPreview, this)
@@ -126,8 +129,11 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
             setEGLContextClientVersion(3)
             // Depth buffer is required: virtual markers are depth-tested against each other.
             setEGLConfigChooser(5, 6, 5, 0, 24, 8)
-            setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY)
+            // Order matters: setRenderer() must come before setRenderMode(). Calling
+            // setRenderMode() first throws an NPE on some Android versions because the
+            // internal GLThread is not ready yet (matches the official ARCore sample order).
             setRenderer(arSceneRenderer)
+            setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY)
         }
     }
 
@@ -246,6 +252,12 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
                 }
 
                 launch {
+                    multiplayerManager.roomCode.collect { code ->
+                        ui.setRoomCode(code)
+                    }
+                }
+
+                launch {
                     multiplayerManager.messages.collect { ui.setLobbyStatus(it) }
                 }
 
@@ -298,6 +310,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
 
     override fun onDisconnectPressed() {
         multiplayerManager.disconnect()
+        ui.setReadyLabel(false)
         ui.setLobbyStatus("Disconnected.")
         ui.setRoomCode(null)
     }
@@ -395,6 +408,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     }
 
     private fun startCameraOnly() {
+        sensorPoseTracker.start()
         cameraManager.start(
             onReady = { Logx.i(SCOPE, "camera-only mode active") },
             onError = { message -> ui.setStatus("Camera error: $message") }
@@ -406,6 +420,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
             arSessionManager.pause()
             binding.glSurfaceView.onPause()
         } else {
+            sensorPoseTracker.stop()
             cameraManager.stop()
         }
         displayRotationHelper.onPause()
@@ -413,6 +428,7 @@ class MainActivity : AppCompatActivity(), UIController.Listener {
     }
 
     override fun onDestroy() {
+        sensorPoseTracker.stop()
         arSessionManager.close()
         cameraManager.release()
         multiplayerManager.shutdown()

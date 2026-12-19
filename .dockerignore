@@ -1,0 +1,26 @@
+# Keep the Render build context lean. backend/ sources, Cargo.lock and web/
+# MUST stay included: the web client is embedded via include_str! at compile time.
+.git
+.gradle
+.kotlin
+app/build
+build
+backend/target
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+.env
+.env.*
+*.pem
+*.key
+*secret*
+credentials.json
+.DS_Store
+Thumbs.db
+*.mp4
+*.mkv
+*.iso
