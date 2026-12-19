@@ -1,0 +1,32 @@
+# AR Battle server on Cloudflare Workers (free plan).
+# One Durable Object per room (class Room, idFromName(roomCode)) plus one
+# hibernatable connection hub (class Hub): clients only reveal the room code
+# in their first WebSocket message, after the socket is already open, so the
+# hub owns sockets and forwards each message to the right Room object.
+name = "ar-battle-server"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# Web client (iPad Safari / any browser) served from the existing web/ folder.
+# /ws and /health always run the Worker first.
+[assets]
+directory = "../web"
+binding = "ASSETS"
+run_worker_first = ["/ws", "/health"]
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+# SQLite-backed Durable Objects are the only kind available on Workers Free.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Hub"]
